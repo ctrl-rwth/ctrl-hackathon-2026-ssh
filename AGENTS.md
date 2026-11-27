@@ -36,9 +36,11 @@ Other agents may be editing files right now. Act accordingly.
 - **Your docs go in `docs/ai/` by default:** plans, analyses, research notes, reports, summaries,
   explorations, anything written along the way. Name new files `YYYY-MM-DD-<topic>.md`.
 - **Update, don't duplicate:** if a file on the same topic exists (in `docs/ai/` or `docs/`), extend it.
-- **`docs/` itself is for docs that truly belong to the project:** the challenge brief, team setup,
+- **`docs/` itself is for docs that truly belong to the project:** the challenge brief,
   architecture/design (how the system works), short decision records, and final deliverables
   (pitch, one-pager, dataset description).
+- **How the team collaborates is not project work:** SSH, tunnel, shared-host setup and onboarding docs
+  live in `infra/` (guide: `infra/README.md`), never in `docs/`.
 - **Writing to `docs/` (outside `docs/ai/`) needs your user's OK first.** Ask before creating or
   moving a file there, saying which file and why it belongs in `docs/`. Editing an existing `docs/`
   file for your task is fine.
@@ -66,5 +68,5 @@ decisions, open problems, and anything that touches your user's current task.
 ## Layout
 `src/` main code · `/<name>/` personal folders · `scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`; agent-written docs in
 `docs/ai/`) · `data/` local-only
-big files · `infra/` team setup (SSH, tunnel) · `.ai/` shared agent log (written by hooks).
+big files · `infra/` everything about how the team collaborates (SSH, tunnel, shared-host setup guide in `infra/README.md`) · `.ai/` shared agent log (written by hooks).
 Code structure is not decided yet — agree on new top-level folders with the team before creating them.

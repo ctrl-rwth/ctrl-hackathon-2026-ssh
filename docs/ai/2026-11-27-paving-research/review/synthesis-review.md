@@ -1,4 +1,4 @@
-# Review of the synthesis: 2026-11-27-paving-win-strategy.md
+# Review of the synthesis: docs/deep-research1.md (was docs/ai/2026-11-27-paving-win-strategy.md)
 
 Reviewer: Quality Reviewer agent, 2026-11-27. Checked against research files R1-R5 and primary web sources.
 

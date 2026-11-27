@@ -125,7 +125,7 @@ else
 fi
 
 echo
-echo "Done. Remaining manual steps (see docs/setup.md):"
+echo "Done. Remaining manual steps (see infra/README.md):"
 echo "  1. System Settings > General > Sharing > Remote Login: ON"
 echo "  2. Register the deploy key on GitHub (once, write access):"
 echo "       gh repo deploy-key add $DEPLOY_KEY.pub --allow-write --title 'ctrlteam host'"

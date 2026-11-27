@@ -1,14 +1,14 @@
 # How to win the robotic paving challenge — research synthesis
 
 2026-11-27 · Claude web research run (multi-agent workflow) · for the team, internal.
-Brief: [docs/challenge.md](../challenge.md). Detail and every source URL live in the five research
+Brief: [docs/challenge.md](challenge.md). Detail and every source URL live in the five research
 files; this report points to them as **[R1]–[R5]** with a section number:
 
-- [R1] [prior art](2026-11-27-paving-research/research/01-prior-art.md)
-- [R2] [hardware & ROS 2](2026-11-27-paving-research/research/02-hardware-ros2.md)
-- [R3] [localisation, perception & QA](2026-11-27-paving-research/research/03-perception-localisation.md)
-- [R4] [paving domain rules](2026-11-27-paving-research/research/04-paving-domain.md)
-- [R5] [win strategy, dataset, pitch](2026-11-27-paving-research/research/05-win-strategy.md)
+- [R1] [prior art](ai/2026-11-27-paving-research/research/01-prior-art.md)
+- [R2] [hardware & ROS 2](ai/2026-11-27-paving-research/research/02-hardware-ros2.md)
+- [R3] [localisation, perception & QA](ai/2026-11-27-paving-research/research/03-perception-localisation.md)
+- [R4] [paving domain rules](ai/2026-11-27-paving-research/research/04-paving-domain.md)
+- [R5] [win strategy, dataset, pitch](ai/2026-11-27-paving-research/research/05-win-strategy.md)
 
 A separate ERC Deep Research run (NotebookLM, run id `28fddd47-b4aa-45d4-b936-ee2d69b6bb89`, private to nicolaslee) on the same questions is still running; compare when it lands.
 

@@ -15,4 +15,4 @@ at the end. Every finding carries its URL.
 | 5 | Hackathon win strategy, dataset, pitch | research/05-win-strategy.md |
 
 Bounds: 1 research pass per sub-domain (max 1 revision); synthesis rework max 2; files ≤ ~200 lines.
-Outputs: synthesis `docs/ai/2026-11-27-paving-win-strategy.md`, review `review/synthesis-review.md`.
+Outputs: synthesis `docs/deep-research1.md`, review `review/synthesis-review.md`.

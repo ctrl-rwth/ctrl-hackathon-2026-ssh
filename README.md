@@ -9,16 +9,16 @@ Hackathon project — robotics. **Challenge: a mobile robot that lays paving sto
 | `src/` | Main project code (what we run and demo) |
 | `/<name>/` | One personal folder per teammate: free space for experiments |
 | `scripts/` | Helper / setup scripts |
-| `docs/` | Notes, diagrams — **start with [docs/setup.md](docs/setup.md)** |
+| `docs/` | Project docs — start with [docs/challenge.md](docs/challenge.md) |
 | `docs/ai/` | Docs written by agents (plans, notes, reports) — keeps `docs/` clean |
 | `tests/` | Tests |
-| `infra/` | Team setup: SSH accounts, AWS jump host, tunnel |
+| `infra/` | Team collaboration setup: SSH, AWS jump host, tunnel — **start with [infra/README.md](infra/README.md)** |
 | `.ai/` | Shared agent log, written by Claude/Codex hooks |
 | `data/` | Datasets, recordings, model weights — **local only, not tracked by git** |
 
 ## Working together
 
-Everyone works on the shared host laptop over SSH — see **[docs/setup.md](docs/setup.md)**.
+Everyone works on the shared host laptop over SSH — see **[infra/README.md](infra/README.md)**.
 Agent rules for Claude and Codex: [AGENTS.md](AGENTS.md).
 
 ## Git rules
