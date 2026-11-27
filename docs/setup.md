@@ -47,7 +47,7 @@ The project lives at **`/Users/Shared/ctrlteam/ctrl-team-ssh`** (one shared chec
 - **Claude desktop app** (Code tab) → new session → SSH → host `ctrl` → folder above.
   Claude Code is installed on the host automatically for your user on first connect.
 - **Codex desktop app** → Settings → Connections → add `ctrl` → folder above.
-  Needs `codex` on the host and a one-time login there: `ssh ctrl`, then `codex login`.
+  `codex` is installed on the host; log in once there: `ssh ctrl`, then `codex login`.
   First time in the project: **trust it** and run `/hooks` to approve the project hook (Codex
   skips new hooks until reviewed).
 - **VS Code / Cursor**: *Remote-SSH: Connect to Host…* → `ctrl` → open the folder above.
@@ -56,6 +56,12 @@ The project lives at **`/Users/Shared/ctrlteam/ctrl-team-ssh`** (one shared chec
   If `claude` keeps asking to log in over SSH (macOS Keychain is locked in SSH sessions): on your
   own laptop run `claude setup-token`, then on the host add `export CLAUDE_CODE_OAUTH_TOKEN=...` to
   your `~/.zshrc` (your account only — never the shared folder).
+
+**Tools on the host** (Homebrew, `/opt/homebrew/bin`, on everyone's PATH): `claude`, `codex`,
+`python3` (3.15), `uv`, `git`. Homebrew Python blocks global `pip install`, so use a virtualenv —
+`uv venv && source .venv/bin/activate && uv pip install …` (`uv venv --python 3.12` if a library
+doesn't support 3.15 yet). No Node for teammates; ask the host to `brew install node` if needed.
+Installing system-wide tools affects everyone: ask the host first.
 
 Git works out of the box: `git pull` / `git push` in the shared checkout use a team deploy key
 on the host, so you need no GitHub access of your own. Your commits are signed
