@@ -57,8 +57,10 @@ umask 002
     if (( DRY )); then echo "  [dry-run] append ctrlteam block to $home/.zprofile"
     else printf '\n%s\n' "$block" >> "$home/.zprofile"; chown "$u" "$home/.zprofile"; fi
   fi
-  if ! sudo -u "$u" -H git config --global --get-all safe.directory 2>/dev/null | grep -qx "$SHARED_DIR/\*"; then
-    run sudo -u "$u" -H git config --global --add safe.directory "$SHARED_DIR/*"
+  # Run git from the user's home: the new user can't read the owner's cwd (e.g. ~/Desktop),
+  # and git aborts when it can't read the current directory.
+  if ! (cd "$home" && sudo -u "$u" -H git config --global --get-all safe.directory 2>/dev/null) | grep -qx "$SHARED_DIR/\*"; then
+    (cd "$home" && run sudo -u "$u" -H git config --global --add safe.directory "$SHARED_DIR/*")
   fi
 }
 

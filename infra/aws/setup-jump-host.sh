@@ -23,7 +23,9 @@ fi
 
 load_team_keys || exit 1
 
-tunnel_auth="restrict,port-forwarding,permitlisten=\"localhost:${TUNNEL_PORT}\",permitopen=\"none\" $(cat "$TUNNEL_PUB")"
+# permitopen="none" is not valid in authorized_keys (only in sshd_config), so the
+# "tunnel may not open forwards / jump may not listen" rules live in the Match blocks below.
+tunnel_auth="restrict,port-forwarding,permitlisten=\"localhost:${TUNNEL_PORT}\" $(cat "$TUNNEL_PUB")"
 jump_auth=""
 for key in "${TEAM_PUBKEYS[@]}"; do
   jump_auth+="restrict,port-forwarding,permitopen=\"localhost:${TUNNEL_PORT}\" ${key}"$'\n'
@@ -51,6 +53,12 @@ Match User tunnel,jump
     X11Forwarding no
     AllowAgentForwarding no
     ForceCommand /bin/false
+Match User tunnel
+    PermitOpen none
+    PermitListen localhost:$TUNNEL_PORT
+Match User jump
+    PermitOpen localhost:$TUNNEL_PORT
+    PermitListen none
 CONF
 sshd -t
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
