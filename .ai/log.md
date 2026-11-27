@@ -445,3 +445,53 @@ Your message ends with "also," and was cut off. What was the rest? Tell me, and 
 - Open: commit and push are pending.
 **Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
 
+### 11-27 17:12 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Commit the working tree changes with a sensible message.
+**Ran:** `git add AGENTS.md README.md docs/ai/README.md .ai/log.md && git status --short && git com…`; `git pull --rebase -q && git push -q && git status -sb | head -1 && git log --oneline -1 o…`
+**Reply:**
+I committed and pushed it: `82ff1f6` "Route agent-written docs to docs/ai/ to keep docs/ clean" is on GitHub, and your local `main` matches it.
+
+The commit contains the new "Docs" rules in AGENTS.md, the `docs/ai/README.md` file, the extra README row, and the latest agent log entries.
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
+### 11-27 17:13 · nicolaslee · 🟣 claude · 1 min
+**Asked:** first, ill just ask teammates direclty and upon getting their public ssh key, simply paste them on env. also, tell me exactly what the setup will do once you execute them
+**Ran:** `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; git status --short; git log --oneline -3…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; grep -rn 'team/keys\|\.pub' infra docs R…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; cat -n infra/team.env | tail -5; sed -n…`; `cat >> infra/team.env <<'EOF' # Teammates' SSH PUBLIC keys (never private keys), one per…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; T=/private/tmp/claude-501/-Users-nicolas…`
+**Reply:** Teammate keys now go straight into **`TEAM_KEYS` in [infra/team.env](infra/team.env)**, one line per person:
+
+```
+TEAM_KEYS="
+alice ssh-ed25519 AAAAC3Nza... alice@laptop
+bob ssh-ed25519 AAAAC3Nza... bob@macbook
+"
+```
+
+The first word becomes their macOS username, so keep it lowercase. Lines with a bad name or something that isn't a public key are skipped with a warning. Public keys are safe to commit to this private repo. When teammates run `setup-teammate.sh`, it now prints a line already in th…
+**Handoff:**
+- Changed: teammate keys moved from `infra/team/keys/*.pub` to `TEAM_KEYS` in `infra/team.env` (with a `load_team_keys` parser there); `setup-host-mac.sh`, `setup-jump-host.sh`, `setup-teammate.sh` and `docs/setup.md` updated; `infra/team/keys/` removed.
+- Decisions: keys live in the committed `infra/team.env`, since public keys aren't secret and anyone in the team can then re-run the scripts; bad lines are skipped with a warning.
+- Open: not committed; `TEAM_KEYS` is empty until teammates send their keys; neither setup script has been run for real.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:14 · nicolaslee · 🟣 claude · 1 min
+**Asked:** also, create for each teammember, a named folder at root. this should be free space for each to develop, without clogging main src. also create a src dir
+**Files:** `src/README.md`, `AGENTS.md`
+**Ran:** `cat infra/team.env; echo ---; git status --short; git log --oneline -3; cat .ai/now.md 2>…`; `python3 - <<'EOF' p='README.md'; s=open(p).read() old="| 'scripts/' | Helper / setup scri…`
+**Reply:**
+I've created `src/` and written the rules. The personal folders still need names: the repo doesn't list any teammates yet.
+
+**Done:**
+- **`src/`** with a short [src/README.md](src/README.md): the main project code, what the robot runs and what we demo. Experiments start in personal folders and move here once they work and the team agrees. The structure inside stays open until the organizers' base repo arrives.
+- **New "Code: `src/` vs personal folders" section in [AGENTS.md](AGENTS.md):**
+  - Each teammate has a root folder named after them (for example `/alice/`) as free space.
+  - Agents work in **their own user's** folder by default, never in someone else's without that person's OK. They tell who the user is from the macOS username.
+  - `src/` must never import from a personal folder. Moving code into `src/` needs the user's OK.
+- **[README.md](README.md):** the folder table now lists `src/` and the personal folders.
+
+**Folder names:** use the **same names as their macOS accounts on the shared laptop** (the names that go into `TEAM_KEYS`). Then each person's agent finds its folder automatically from the username, and `nicolaslee` would be yours. The team list in `infra/team.env` is still empty.
+
+**Heads-up:** another session is changing the infra setup right now. It's moving teammate keys from `infra/team/keys/` into `TEAM_KEYS` in `infra/team.env`, and those changes aren't committed. I didn't touch those files. When I commit, I'll include only my own files.
+
+Nothing is c…
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+

@@ -23,6 +23,15 @@ Other agents may be editing files right now. Act accordingly.
 - Commit only your own changes: `git add <your files>`, never `git add -A` (others' work is in the same tree).
 - `git pull --rebase` before pushing.
 
+## Code — `src/` vs personal folders
+- **`src/`** is the main project code (what we run and demo). Change it deliberately, keep it working.
+- **Each teammate has a personal folder at the repo root, named after them** (e.g. `/alice/`).
+  It's free space for experiments, prototypes and scratch code.
+- Work in **your user's** personal folder by default; never edit another person's folder without
+  their OK. Your user's macOS username tells you who they are.
+- Code in `src/` must never import from a personal folder. When something in a personal folder
+  is ready, ask your user before moving it into `src/`.
+
 ## Docs — keep `docs/` clean
 - **Your docs go in `docs/ai/` by default:** plans, analyses, research notes, reports, summaries,
   explorations, anything written along the way. Name new files `YYYY-MM-DD-<topic>.md`.
@@ -55,7 +64,7 @@ search it rather than reading it whole), then give a short briefing: who is doin
 decisions, open problems, and anything that touches your user's current task.
 
 ## Layout
-`scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`; agent-written docs in
+`src/` main code · `/<name>/` personal folders · `scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`; agent-written docs in
 `docs/ai/`) · `data/` local-only
 big files · `infra/` team setup (SSH, tunnel) · `.ai/` shared agent log (written by hooks).
 Code structure is not decided yet — agree on new top-level folders with the team before creating them.

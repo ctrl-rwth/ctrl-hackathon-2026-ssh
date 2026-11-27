@@ -6,6 +6,8 @@ Hackathon project — robotics. **Challenge: a mobile robot that lays paving sto
 
 | Folder | What goes here |
 |---|---|
+| `src/` | Main project code (what we run and demo) |
+| `/<name>/` | One personal folder per teammate: free space for experiments |
 | `scripts/` | Helper / setup scripts |
 | `docs/` | Notes, diagrams — **start with [docs/setup.md](docs/setup.md)** |
 | `docs/ai/` | Docs written by agents (plans, notes, reports) — keeps `docs/` clean |
