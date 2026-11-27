@@ -51,6 +51,7 @@ Thumbs.db
 *.swp
 
 # --- Team agent log (runtime, shared via the host filesystem) ---
+.ai/archive/
 .ai/now.md
 .ai/.now.json
 .ai/sessions/
@@ -60,3 +61,6 @@ Thumbs.db
 
 # --- Personal agent settings ---
 .claude/settings.local.json
+
+# --- Agent-written docs: local only (we work on the shared host) ---
+docs/ai/

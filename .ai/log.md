@@ -2,6 +2,26 @@
 
 Newest first. Written automatically by `.ai/hooks/agent_log.py`. Keeps the latest 50 entries; older ones move to `.ai/archive/`.
 
+### 11-27 20:06 · nicolaslee · 🟣 claude · 1 min
+**Asked:** untrack .ai logmd, archive logmd, docs/.ai/* from git
+**Ran:** `cd /Users/Shared/ctrlteam/ctrl-team-ssh; git ls-files .ai docs | sed 's#/[^/]*$#/…#' | so…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; sed -n 112,122p infra/README.md; git status -s`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; git rm -q --cached .ai/log.md .ai/archive/2026-1…`
+**Reply:**
+I've removed `.ai/log.md` and `.ai/archive/` from git. Both files stay on disk and are now in `.gitignore`, and [infra/README.md](infra/README.md) now says "In git: no" for them. The hook keeps writing them as before.
+
+There is no `docs/.ai/` folder. The closest is `docs/ai/`, which holds the agent-written docs, including the README and the paving research files that [docs/deep-research1.md](docs/deep-research1.md) links to. If those leave git, that report's links to them won't work for anyone who clones the repo. On the shared laptop nothing changes, because the files stay on disk.
+
+Nothing is committed yet, so I can do both in one commit. Should I keep `docs/ai/` in git, or untrack it too?
+**Session:** `.ai/sessions/claude-nicolaslee-2c87f8d2-3682-4523-9f9d-5294a6a19efa.md`
+
+### 11-27 20:05 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Yes, commit
+**Ran:** `cd /Users/Shared/ctrlteam/ctrl-team-ssh; git status -s; git add .ai/hooks/agent_log.py .a…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; git push -q origin main && git log --oneline -1…`
+**Reply:** The log cleanup is pushed to main as `ac1989e`, and main is in sync. The commit has the hook fix, the rebuilt `log.md` and archive, and the updated instructions in AGENTS.md, the catchup skill and the infra guide. It didn't sweep in anyone else's changes.
+**Handoff:**
+- Changed: pushed `ac1989e`: the log hook now writes newest first and only real entry headers split entries; `log.md` and the archive are rebuilt; the docs describe the new order.
+- Open: the hook will keep rewriting `.ai/log.md` and the archive after every turn, and those changes need committing from time to time.
+**Session:** `.ai/sessions/claude-nicolaslee-2c87f8d2-3682-4523-9f9d-5294a6a19efa.md`
+
 ### 11-27 20:03 · nicolaslee · 🟣 claude · 1 min
 **Asked:** ok that makes sense, we can keep archive and log md and keep only 50 entries, but it logmd doesnt show newst, like make this setup clean.
 **Ran:** `cd /Users/Shared/ctrlteam/ctrl-team-ssh; sed -n 1,48p .ai/hooks/agent_log.py; sed -n 236,…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; sed -n 205,216p .ai/hooks/agent_log.py; head -4…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; python3 - <<'EOF' p='.ai/hooks/agent_log.py' s=o…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; cp .ai/log.md .ai/archive/2026-11.md "$TMPDIR" 2…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; grep -c 'vlad' .ai/log.md; S=/private/tmp/claude…`
@@ -871,52 +891,4 @@ If it gets annoying in daily use, two easy changes are possible:
 
 Want either of those, or keep it as is?
 **Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
-
-### 11-27 17:03 · nicolaslee · 🟣 claude · 2 min
-**Asked:** nah just agents md is enough. make the changes, remove the tmux stuff completely, and push to github
-**Files:** `.ai/hooks/agent_log.py`
-**Ran:** `git pull --rebase -q; git status --short; git log --oneline -3; grep -rn -i -E "tmux|team…`; `grep -n "copy_session(ai" .ai/hooks/agent_log.py; sed -i '' 's/dest = copy_session(ai, to…`; `python3 - <<'EOF' p='.ai/hooks/agent_log.py'; s=open(p).read() old=""" and copies the (re…`; `git rm -q -r bin && python3 - <<'EOF' def sub(p, old, new): s=open(p).read(); assert old…`; `python3 - <<'EOF' def sub(p, old, new): s=open(p).read(); assert old in s, (p, old[:50]);…`
-**Reply:** I've made the changes and pushed them to GitHub (commit `d17133d` on `main`).
-
-**Removed: all tmux parts.**
-- `bin/team-session` and `bin/team-watch` are deleted.
-- The Mac setup script no longer creates the tmux folder or adds `bin/` to people's paths.
-- The README, AGENTS.md and `docs/setup.md` no longer mention tmux. People connect, open the shared folder and run `claude` or `codex` normally.
-
-**Added: readable conversation files.**
-- After every finished turn, the hook now also writes `.ai/…
-**Handoff:**
-- Changed: removed `bin/` (tmux tools) and all tmux references in `infra/host/setup-host-mac.sh`, `docs/setup.md`, README, AGENTS.md. `.ai/hooks/agent_log.py` now writes a readable `.md` conversation next to the raw `.jsonl` and strips injected wrappers from prompts.
-- Decisions: the requirement is now "view after each turn finishes", so files on the shared laptop are enough, with no live view. Kept the raw `.jsonl` for agents.
-- Open: approve the Codex hooks in Settings → Hooks. The host and AWS setup still hasn't been run.
-**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
-
-### 11-27 16:59 · nicolaslee · 🟣 claude · 1 min
-**Asked:** this looks good. and hook works for both claude and codex? also for this to work claude and codex also needs to have context of this setup automatically, how is this done
-**Ran:** `grep -n -A1 'ctrl-team-ssh' ~/.codex/config.toml; grep -c "🟢 codex" .ai/log.md; grep -c "…`
-**Reply:**
-**Does the hook work for both?**
-| | Claude | Codex |
-|---|---|---|
-| Hook config | `.claude/settings.json` | `.codex/hooks.json` |
-| Same script | ✅ | ✅ (reads Codex's session format separately) |
-| Tested | ✅ **Working for real:** `.ai/log.md` already has **15 entries** from Claude sessions | ⚠️ **Only tested by hand** on a real Codex session file. Codex hasn't logged anything itself yet (**0 entries**) |
-
-**Codex needs one more step:** your repo is already **trusted** in Codex (I checked its config), but Codex skips new hooks until someone approves them. In Codex, run **`/hooks`**, approve the ctrl-team-ssh hook, then send one test prompt. An entry marked 🟢 codex should appear in `.ai/log.md`. Every teammate who uses Codex has to approve it once.
-
-**How do the agents know about this setup?**
-Both load an instruction file from the repo automatically when they start:
-
-```
-Claude ──auto-loads──▶ CLAUDE.md ──contains "@AGENTS.md"──┐
-                                                          ├──▶ AGENTS.md (same rules for both)
-Codex  ──auto-loads──▶ AGENTS.md ─────────────────────────┘
-```
-
-[AGENTS.md](AGENTS.md) tells them:
-- **Before a task:** read `.ai/now.md` and the last entries of `.ai/log.md`, and warn the user if someone is working in the same files.
-- **During:** don't touch others' work, commit only your own files.
-- **After:** end with a **Handoff** block, which the hook copies into the log.
-- **On "catchup":** read the log and sessions and give a briefing. Claude a…
-**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
 

@@ -115,7 +115,7 @@ Updates appear when an agent **finishes** a turn, not while it is still working.
 | File | What | In git |
 |---|---|---|
 | `.ai/log.md` | One entry per finished agent turn: who, tool, prompt, files, commands, reply/Handoff, session link. Newest first, latest 50 entries. | yes |
-| `.ai/archive/` | Older log entries by month, newest first | yes |
+| `.ai/archive/` | Older log entries by month, newest first | no |
 | `.ai/now.md` | Who is working / idle right now | no |
 | `.ai/sessions/` | Full conversations, one per person+session: `.md` readable for people, `.jsonl` raw for agents (secrets redacted) | no |
 | `.ai/hooks/agent_log.py` | The hook (Claude: `.claude/settings.json`, Codex: `.codex/hooks.json`) | yes |

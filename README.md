@@ -10,7 +10,7 @@ Hackathon project — robotics. **Challenge: a mobile robot that lays paving sto
 | `/<name>/` | One personal folder per teammate: free space for experiments |
 | `scripts/` | Helper / setup scripts |
 | `docs/` | Project docs — start with [docs/challenge.md](docs/challenge.md) |
-| `docs/ai/` | Docs written by agents (plans, notes, reports) — keeps `docs/` clean |
+| `docs/ai/` | Docs written by agents (plans, notes, reports) — keeps `docs/` clean; **local only, not in git** |
 | `tests/` | Tests |
 | `infra/` | Team collaboration setup: SSH, AWS jump host, tunnel — **start with [infra/README.md](infra/README.md)** |
 | `.ai/` | Shared agent log, written by Claude/Codex hooks |
