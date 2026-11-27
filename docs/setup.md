@@ -115,7 +115,7 @@ Redaction catches common key/token formats, not everything — don't paste secre
 ## 7. Big files (datasets, weights)
 
 The VM path is for SSH/code only. For data:
-1. **Pre-download** to the host before the event (`data/`, `models/`, or a shared HF cache:
+1. **Pre-download** to the host before the event (`data/`, or a shared HF cache:
    `export HF_HOME=/Users/Shared/ctrlteam/.hf-cache`).
 2. **USB stick** (`CTRLSSH`, exFAT) for one-off copies.
 3. **Ethernet cable / small switch** between laptops for repeated transfers (not connected to the

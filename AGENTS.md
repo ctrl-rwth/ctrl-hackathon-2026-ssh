@@ -4,6 +4,8 @@ Project: **ctrl team ssh** — hackathon robotics project. Several people run ag
 same time in **one shared checkout** on the host laptop (`/Users/Shared/ctrlteam/ctrl-team-ssh`).
 Other agents may be editing files right now. Act accordingly.
 
+**The challenge** (what we're building, deliverables, jury criteria): [docs/challenge.md](docs/challenge.md).
+
 ## Before you start a task
 1. Read `.ai/now.md` (who is working on what right now) and the last ~5 entries of `.ai/log.md`.
 2. If someone else is clearly working in the same files, tell your user before editing them.
@@ -13,7 +15,7 @@ Other agents may be editing files right now. Act accordingly.
 - Never edit someone else's in-progress work without your user's OK.
 - Don't run installs, dependency upgrades, migrations, or `git reset/checkout/stash/clean` on the
   shared checkout without asking your user first — they affect everyone.
-- Big files (datasets, weights, recordings) live in `data/` and `models/` and are never committed.
+- Big files (datasets, weights, recordings) live in `data/` and are never committed.
 - Never print or commit secrets (`.env`, tokens, keys).
 
 ## Git
@@ -41,6 +43,6 @@ it whole — they can be several MB), then give a short briefing: who is doing w
 decisions, open problems, and anything that touches your user's current task.
 
 ## Layout
-`robot/` control & drivers · `perception/` sensors & vision · `sim/` simulation · `ml/` training &
-inference · `configs/` · `scripts/` · `tests/` · `docs/` · `infra/` team setup (SSH, tunnel) ·
-`bin/` team tools · `.ai/` shared agent log (written by hooks).
+`scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`) · `data/` local-only
+big files · `infra/` team setup (SSH, tunnel) · `bin/` team tools · `.ai/` shared agent log (written by hooks).
+Code structure is not decided yet — agree on new top-level folders with the team before creating them.

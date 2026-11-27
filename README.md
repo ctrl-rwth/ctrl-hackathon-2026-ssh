@@ -1,24 +1,18 @@
 # ctrl team ssh
 
-Hackathon project — robotics.
+Hackathon project — robotics. **Challenge: a mobile robot that lays paving stones from a digital plan** (partner: Schlun Bau). Full brief: [docs/challenge.md](docs/challenge.md).
 
 ## Layout
 
 | Folder | What goes here |
 |---|---|
-| `robot/` | Robot control, drivers, hardware interface |
-| `perception/` | Cameras, sensors, vision |
-| `sim/` | Simulation environments and assets |
-| `ml/` | Training and inference code |
-| `configs/` | Config files (robot params, experiments) |
 | `scripts/` | Helper / setup scripts |
 | `docs/` | Notes, diagrams — **start with [docs/setup.md](docs/setup.md)** |
 | `tests/` | Tests |
 | `infra/` | Team setup: SSH accounts, AWS jump host, tunnel |
 | `bin/` | Team tools (`team-session`, `team-watch`) |
 | `.ai/` | Shared agent log, written by Claude/Codex hooks |
-| `data/` | Datasets — **local only, not tracked by git** |
-| `models/` | Checkpoints / weights — **local only, not tracked by git** |
+| `data/` | Datasets, recordings, model weights — **local only, not tracked by git** |
 
 ## Working together
 

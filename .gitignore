@@ -1,8 +1,6 @@
 # --- Big files: never in git ---
 data/*
 !data/README.md
-models/*
-!models/README.md
 *.pt
 *.pth
 *.ckpt
