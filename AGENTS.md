@@ -7,7 +7,7 @@ Other agents may be editing files right now. Act accordingly.
 **The challenge** (what we're building, deliverables, jury criteria): [docs/challenge.md](docs/challenge.md).
 
 ## Before you start a task
-1. Read `.ai/now.md` (who is working on what right now) and the last ~5 entries of `.ai/log.md`.
+1. Read `.ai/now.md` (who is working on what right now) and the top ~5 entries of `.ai/log.md` (newest first).
 2. If someone else is clearly working in the same files, tell your user before editing them.
 
 ## While working

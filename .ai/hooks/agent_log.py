@@ -5,7 +5,7 @@ Wired up in .claude/settings.json and .codex/hooks.json:
     agent_log.py <claude|codex>      (reads the hook's JSON payload on stdin)
 
 UserPromptSubmit -> marks you as "working" in .ai/now.md
-Stop             -> appends a short entry to .ai/log.md, marks you "idle",
+Stop             -> adds a short entry at the top of .ai/log.md, marks you "idle",
                     and writes the session to .ai/sessions/ (secrets redacted):
                     <tool>-<user>-<id>.md    readable conversation for people
                     <tool>-<user>-<id>.jsonl raw copy for agents
@@ -261,22 +261,36 @@ def write_text(path, text):
         pass
 
 
-LOG_HEADER = "# Team agent log\n\nNewest last. Written automatically by `.ai/hooks/agent_log.py` (older entries: `.ai/archive/`).\n\n"
+LOG_HEADER = "# Team agent log\n\nNewest first. Written automatically by `.ai/hooks/agent_log.py`. Keeps the latest %d entries; older ones move to `.ai/archive/`.\n\n" % KEEP_ENTRIES
+ARCHIVE_HEADER = "# Team agent log archive {month}\n\nNewest first. Entries that dropped out of `.ai/log.md`.\n\n"
+# Only real entry headers ("### 11-27 17:11 · name · ...") start an entry, so
+# headings inside a quoted reply can't split it.
+ENTRY_RE = re.compile(r"(?m)^(?=### \d\d-\d\d \d\d:\d\d · )")
+
+
+def split_entries(body):
+    parts = ENTRY_RE.split(body)
+    return parts[0], [e.rstrip() + "\n\n" for e in parts[1:] if e.strip()]
+
+
+def demote_headings(text):
+    """Turn markdown headings in quoted text into bold lines so they don't break the log's structure."""
+    return re.sub(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$", r"**\1**", text)
 
 
 def append_log(ai, entry):
+    """Insert a new entry at the top of log.md; push the oldest past KEEP_ENTRIES to the archive."""
     log = ai / "log.md"
-    body = log.read_text(encoding="utf-8") if log.exists() else LOG_HEADER
-    parts = re.split(r"(?m)^(?=### )", body)
-    head, entries = parts[0], parts[1:]
-    entries.append(entry.rstrip() + "\n\n")
+    _, entries = split_entries(log.read_text(encoding="utf-8")) if log.exists() else ("", [])
+    entries.insert(0, entry.rstrip() + "\n\n")
     if len(entries) > KEEP_ENTRIES:
-        old, entries = entries[: len(entries) - KEEP_ENTRIES], entries[-KEEP_ENTRIES:]
-        arch = ai / "archive" / (datetime.now().strftime("%Y-%m") + ".md")
+        entries, old = entries[:KEEP_ENTRIES], entries[KEEP_ENTRIES:]
+        month = datetime.now().strftime("%Y-%m")
+        arch = ai / "archive" / (month + ".md")
         arch.parent.mkdir(parents=True, exist_ok=True)
-        with open(arch, "a", encoding="utf-8") as f:
-            f.write("".join(old))
-    write_text(log, head + "".join(entries))
+        _, archived = split_entries(arch.read_text(encoding="utf-8")) if arch.exists() else ("", [])
+        write_text(arch, ARCHIVE_HEADER.format(month=month) + "".join(old + archived))
+    write_text(log, LOG_HEADER + "".join(entries))
 
 
 def update_now(ai, user, tool, status, task):
@@ -415,6 +429,7 @@ def main():
         turn = parse_codex(recs) if tool == "codex" else parse_claude(recs)
         reply = payload.get("last_assistant_message") or turn["reply"] or ""
         reply, handoff = split_handoff(redact(reply))
+        reply, handoff = demote_headings(reply), demote_headings(handoff)
         prompt = redact(turn["prompt"] or "")
 
         now = time.time()
