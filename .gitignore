@@ -1,0 +1,53 @@
+# --- Big files: never in git ---
+data/*
+!data/README.md
+models/*
+!models/README.md
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.bag
+*.mcap
+*.db3
+*.npz
+*.zip
+*.tar
+*.tar.gz
+*.zst
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# --- ROS / colcon ---
+build/
+install/
+log/
+
+# --- Experiment outputs ---
+runs/
+outputs/
+wandb/
+lightning_logs/
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
