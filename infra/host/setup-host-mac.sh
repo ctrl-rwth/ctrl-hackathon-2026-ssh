@@ -8,8 +8,11 @@
 #   - creates a macOS user <name> (random password, login is by SSH key only)
 #   - installs the key, adds the user to the team group (+ SSH access group if one exists)
 #   - sets up their shell: Homebrew PATH, umask 002, git safe.directory
+#   - sets a placeholder git name/email (<name>, <name>@ctrlteam.local) if they have none
 # And once:
 #   - creates the team group and the shared folder (group-writable, inherited ACL)
+#   - creates a GitHub deploy key everyone on the team can use, and makes the shared
+#     checkout push/pull with it (so teammates need no GitHub access of their own)
 #   - disables SSH password login (keys only)
 # Safe to re-run. It never deletes users or files.
 set -euo pipefail
@@ -64,6 +67,14 @@ umask 002
   fi
 }
 
+set_git_identity() {  # $1 = user; only if they have no git email yet
+  local u="$1"
+  if ! (cd "/Users/$u" && sudo -u "$u" -H git config --global --get user.email) >/dev/null 2>&1; then
+    (cd "/Users/$u" && sudo -u "$u" -H git config --global user.name "$u" \
+      && sudo -u "$u" -H git config --global user.email "$u@ctrlteam.local")
+  fi
+}
+
 keyfile="$(mktemp)"; trap 'rm -f "$keyfile"' EXIT
 for i in "${!TEAM_USERS[@]}"; do
   u="${TEAM_USERS[$i]}"
@@ -77,11 +88,28 @@ for i in "${!TEAM_USERS[@]}"; do
   (( ssh_group_exists )) && run dseditgroup -o edit -a "$u" -t user com.apple.access_ssh
   run install -d -m 700 -o "$u" "/Users/$u/.ssh"
   run install -m 600 -o "$u" "$keyfile" "/Users/$u/.ssh/authorized_keys"
-  (( DRY )) || setup_shell "$u"
-  (( DRY )) && echo "  [dry-run] shell setup for $u (zprofile block, git safe.directory)"
+  (( DRY )) || { setup_shell "$u"; set_git_identity "$u"; }
+  (( DRY )) && echo "  [dry-run] shell setup for $u (zprofile block, git safe.directory, git name/email if unset)"
 done
 say "Owner shell: $OWNER"
 (( DRY )) || setup_shell "$OWNER"
+
+# --- GitHub deploy key ---------------------------------------------------------
+# Outside the shared folder so its inherited group-write ACL doesn't apply. Owned by root and
+# group-readable: ssh accepts that for every team user (it only refuses group-readable keys
+# that the user owns themself).
+DEPLOY_DIR="/etc/ctrlteam"; DEPLOY_KEY="$DEPLOY_DIR/github-deploy-key"
+CHECKOUT="$SHARED_DIR/ctrl-team-ssh"
+say "GitHub deploy key: $DEPLOY_KEY"
+run install -d -m 755 "$DEPLOY_DIR"
+[[ -f "$DEPLOY_KEY" ]] || run ssh-keygen -q -t ed25519 -N "" -C "ctrlteam-host-deploy" -f "$DEPLOY_KEY"
+run chown root:"$TEAM_GROUP" "$DEPLOY_KEY" "$DEPLOY_KEY.pub"
+run chmod 640 "$DEPLOY_KEY"
+run chmod 644 "$DEPLOY_KEY.pub"
+if [[ -d "$CHECKOUT/.git" ]]; then
+  run sudo -u "$OWNER" git -C "$CHECKOUT" config core.sshCommand \
+    "ssh -i $DEPLOY_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+fi
 
 # --- sshd: keys only ---------------------------------------------------------
 say "SSH: disable password login"
@@ -92,9 +120,12 @@ else
 fi
 
 echo
-echo "Done. Remaining manual steps:"
+echo "Done. Remaining manual steps (see docs/setup.md):"
 echo "  1. System Settings > General > Sharing > Remote Login: ON"
-echo "  2. Clone the repo into the shared folder (as $OWNER):"
-echo "       git clone git@github.com:nicolaslee2000/ctrl-team-ssh.git $SHARED_DIR/ctrl-team-ssh"
-echo "  3. infra/host/tunnel.sh keygen && infra/aws/setup-jump-host.sh && infra/host/tunnel.sh install"
+echo "  2. Register the deploy key on GitHub (once, write access):"
+echo "       gh repo deploy-key add $DEPLOY_KEY.pub --allow-write --title 'ctrlteam host'"
+[[ -d "$CHECKOUT/.git" ]] || {
+echo "  3. Clone the shared checkout (as $OWNER), then re-run this script:"
+echo "       git clone git@github.com:nicolaslee2000/ctrl-team-ssh.git $CHECKOUT"; }
+echo "  Tunnel: infra/host/tunnel.sh keygen && infra/aws/setup-jump-host.sh && infra/host/tunnel.sh install"
 echo "Source checkout used for this run: $REPO_SRC"

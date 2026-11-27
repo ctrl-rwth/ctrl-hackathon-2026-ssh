@@ -495,3 +495,92 @@ I've created `src/` and written the rules. The personal folders still need names
 Nothing is c…
 **Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
 
+### 11-27 17:29 · nicolaslee · 🟣 claude · 6 min
+**Asked:** since public keys are safe ill paste them here and you do all fixes, commits, then execute, so all the rest of the setup dongyoon ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIETEM5vvU0oCfTxYxNDesP0t9f6NTcKoSyMeaZ4v4Ih0 dongyoon.nam@hdhyundai-erc.com minseon ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDJMn+K72Da7U…
+**Files:** `infra/host/setup-host-mac.sh`
+**Ran:** `python3 - <<'EOF' p='infra/team.env';s=open(p).read() keys='''dongyoon ssh-ed25519 AAAAC3…`; `git diff --stat docs/setup.md infra && git diff docs/setup.md | grep '^[-+]' | grep -v '^…`; `git add infra/team.env infra/host/setup-host-mac.sh infra/aws/setup-jump-host.sh infra/cl…`; `bash infra/host/setup-host-mac.sh --dry-run 2>&1 | grep -v password | grep '==>\|sysadmin…`; `infra/host/tunnel.sh keygen 2>&1 | tail -2`
+**Reply:** Setup is finished, and everything is committed and pushed.
+
+**On your Mac**
+- dongyoon, minseon, johan and vlad each have an account. They log in with their SSH key only; there's no usable password.
+- All four, plus you, are in the `ctrlteam` group and the Remote Login access group.
+- The shared folder `/Users/Shared/ctrlteam` is group-writable, and the shared checkout `/Users/Shared/ctrlteam/ctrl-team-ssh` is cloned and up to date.
+- Password login over SSH is off, and Remote Login is on.
+- Th…
+**Handoff:**
+- Changed: `infra/team.env` (4 teammate keys); `infra/host/setup-host-mac.sh` (git runs from the user's home); `infra/aws/setup-jump-host.sh` (forwarding limits moved to sshd Match blocks). Mac users, groups, shared folder and tunnel are set up, and the jump host is configured. Commits `205fbf7`, `3bfdc49`, `7e79d34` are pushed.
+- Decisions: committed the other uncommitted work (`src/` layout, `AGENTS.md`/`README.md`, `.ai/log.md`) in a separate commit, as the user asked.
+- Dead ends: `systemsetup -setremotelogin on` needs Full Disk Access, so Remote Login was turned on by hand in System Settings.
+- Open: a real teammate `ssh ctrl` login is untested; the host must stay awake (`caffeinate -dimsu`) during the event.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:31 · nicolaslee · 🟣 claude · 1 min
+**Asked:** do i need to add collaborators on github, or not necessary
+**Ran:** `grep -n -i "forward\|Host \|github" infra/client/setup-teammate.sh docs/setup.md | head -…`
+**Reply:**
+Yes, you need to add them. The repo `nicolaslee2000/ctrl-team-ssh` is **private**, and right now you're its only collaborator. Without access, teammates would hit two problems:
+
+1. **Teammate setup:** step 1 in [docs/setup.md](docs/setup.md) has each teammate `git clone` the repo on their own laptop to run `setup-teammate.sh`. They can't clone a private repo without access.
+2. **Pushing from the host:** when they `git push` from the shared checkout, it uses each teammate's own GitHub key, passed through from their laptop (`ForwardAgent yes` in their SSH config). GitHub then sees their account, not yours, and rejects the push unless they have write access.
+
+Only the SSH login itself (`ssh ctrl`) works without GitHub access, because that uses the keys you just installed.
+
+The alternative is to keep them off GitHub and have only you push. That works badly with several people committing in parallel.
+
+To add them, send me their **GitHub usernames** and I'll send the invites with write access using `gh`. Or you can add them yourself under the repo's Settings → Collaborators. Each person has to accept the invite in their email or on GitHub.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:32 · nicolaslee · 🟣 claude · 1 min
+**Asked:** but they work on my mac no?
+**Reply:**
+Yes, they work on your Mac, so editing, running code and even `git commit` all happen locally and don't need GitHub. GitHub only matters for **`git push` and `git pull`**, which connect to github.com with an SSH key. On your Mac:
+
+- When dongyoon runs `git push` in the shared checkout, git runs as the macOS user **dongyoon**, not as you.
+- That user has no GitHub key of its own. The only key available is the one passed through from dongyoon's laptop (`ForwardAgent yes`), so GitHub sees **dongyoon's GitHub account**. For a private repo, that account needs collaborator access, or the push is refused.
+- Your own GitHub key is in your home folder, which their users can't read, so they can't use it.
+
+So with the current setup, they need to be collaborators. To avoid that, you have two options:
+
+**Option A: add them as collaborators.** Each person pushes as themselves on GitHub. You need their GitHub usernames, and each has to accept an invite.
+
+**Option B: one shared "deploy key" on the Mac, so no GitHub invites.** I create a single SSH key on the Mac that only the `ctrlteam` group can read, add it to this repo on GitHub with write access, and set the shared checkout to always push and pull with it. Everyone can push right away and no one needs GitHub access. Commits still show each person's name, because each macOS user gets their own `git user.name`/`email`. The downside is that on GitHub every push comes from "the deploy key", and anyone on the Mac can push.
+
+For a hackathon w…
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:36 · nicolaslee · 🟣 claude · 1 min
+**Asked:** why again they need to run setup teammates script? what exactly deos it do? also why clone on their own laptop? i thought again ssh editing
+**Ran:** `cat -n infra/client/setup-teammate.sh`
+**Reply:**
+You're right: they don't need to clone anything, and the script isn't required. Here's what it does, in [infra/client/setup-teammate.sh](infra/client/setup-teammate.sh):
+
+1. **Makes an SSH key** (`~/.ssh/ctrlteam`) if they don't already have one.
+2. **Adds two shortcuts to their `~/.ssh/config`** so that `ssh ctrl` works (shown below).
+3. **Prints their public key** in the `TEAM_KEYS` format so they can send it to you.
+
+The clone in the docs was only a way to get this script onto their laptop. They never work in that copy. All the real work happens on your Mac over SSH, in a terminal or in VS Code/Cursor Remote-SSH.
+
+Your teammates have already done step 3 by hand. The keys they sent are their normal keys (comments like `dongyoon.nam@…`), not ones the script made. So the **only thing each of them still needs is step 2**: paste this into `~/.ssh/config` on their laptop, with their own username:
+
+```
+Host ctrl-jump
+    HostName 16.171.22.108
+    User jump
+
+Host ctrl
+    HostName localhost
+    Port 2222
+    User dongyoon
+    ProxyJump ctrl-jump
+```
+
+Then `ssh ctrl` logs them into your Mac, and in VS Code/Cursor they pick "Remote-SSH: Connect to Host… → ctrl". If the key they sent you isn't their default `~/.ssh/id_ed25519`, they add `IdentityFile ~/.ssh/<that key>` to both blocks.
+
+Without the config they can also connect with a single command:
+```bash
+ssh -J jump@16.171.22.108 -p 2222 dongyoon@localhost
+```
+
+This also bears on the GitHub question: the script's `ForwardAgent ye…
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
