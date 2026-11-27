@@ -54,8 +54,13 @@ def redact(s):
 
 
 def repo_root(cwd):
+    # The hook always lives inside the repo it logs for; trust that first.
+    # CLAUDE_PROJECT_DIR can point elsewhere (e.g. a Claude app scratch workspace).
+    here = Path(__file__).resolve().parents[2]
+    if (here / ".ai").is_dir():
+        return here
     env = os.environ.get("CLAUDE_PROJECT_DIR")
-    if env:
+    if env and (Path(env) / ".ai").is_dir():
         return Path(env)
     try:
         out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd or None,
