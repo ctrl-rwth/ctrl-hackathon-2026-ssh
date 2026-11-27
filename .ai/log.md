@@ -584,3 +584,199 @@ ssh -J jump@16.171.22.108 -p 2222 dongyoon@localhost
 This also bears on the GitHub question: the script's `ForwardAgent ye…
 **Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
 
+### 11-27 17:42 · nicolaslee · 🟣 claude · 5 min
+**Asked:** yes edit this deprecarted stuff. like check repo and see if all is now clean, ready for work now. or if something missing. i set their public key already. this is now final check
+**Ran:** `git pull --rebase -q; git status --short; git log --oneline -5; echo; git ls-files; echo;…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh && ls -le README.md | head -3; ls -led .git .git/…`; `sed -n 1,30p infra/host/setup-host-mac.sh && sed -n 64,105p infra/host/setup-host-mac.sh`; `python3 - <<'EOF' p='infra/host/setup-host-mac.sh';s=open(p).read() def rep(a,b): global…`; `python3 - <<'EOF' p='docs/setup.md';s=open(p).read() start=s.index('## 1. Teammate'); end…`
+**Reply:** The setup is ready for work. Everything is committed and pushed (`c1aa068`), and the shared checkout is up to date.
+
+**How teammates work: yes, from the desktop apps on their own laptops.**
+- **Claude desktop** (Code tab): new session → SSH → host `ctrl` → `/Users/Shared/ctrlteam/ctrl-team-ssh`. The app reads their `~/.ssh/config`, including the jump-host entry, and installs Claude Code on your Mac for their user automatically the first time they connect. Nothing to install by hand.
+- **Codex d…
+**Handoff:**
+- Changed: `docs/setup.md` rewritten for teammates ("send key, paste config", desktop apps over SSH); `infra/client/setup-teammate.sh` deleted; `setup-host-mac.sh` now creates the deploy key at `/etc/ctrlteam/github-deploy-key` (registered on GitHub, read-write) and placeholder git identities; personal folders added. Commit `c1aa068`, pushed; shared checkout pulled.
+- Decisions: shared deploy key instead of GitHub collaborators, since all work happens on the host; key lives outside the shared folder so its group-write ACL doesn't apply.
+- Open: Codex isn't installed on the host for teammates; no real teammate login tested yet; unconfirmed whether project hooks (the `.ai` log) run in Claude desktop SSH sessions.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:43 · nicolaslee · 🟣 claude · 1 min
+**Asked:** i already have codex no?
+**Ran:** `ls -ld /Users/nicolaslee /Users/nicolaslee/.nvm 2>&1; ls -l /opt/homebrew/bin/codex 2>&1;…`
+**Reply:**
+You have Codex, but only your account can use it. It's installed through nvm inside your home folder:
+
+```
+/Users/nicolaslee/.nvm/versions/node/v24.14.1/bin/codex
+```
+
+Your home folder `/Users/nicolaslee` has permissions `drwxr-x---`. Only you and members of the `staff` group can open it, and the teammate accounts aren't in `staff`. When dongyoon connects and the Codex app looks for `codex` on dongyoon's PATH, it isn't there, and even with the full path, the account couldn't open your home folder to run it.
+
+Claude doesn't have this problem, because the Claude desktop app installs Claude Code into each teammate's own home the first time they connect. Codex expects `codex` to already be on the host.
+
+You could open up your home folder to everyone, but that would expose all your files. The clean options are:
+
+- **Homebrew:** `brew install --cask codex` puts it in `/opt/homebrew/bin`, which every teammate's shell already has on its PATH. It's one install, and your own nvm copy is unaffected.
+- **Each teammate installs it** in their own account over SSH, with `npm i -g @openai/codex`. But teammates don't have npm either, because your Node is also inside your home folder via nvm.
+
+So Homebrew is the simplest. Should I run `brew install --cask codex`, or leave Codex out?
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:45 · nicolaslee · 🟣 claude · 2 min
+**Asked:** ok then install. what about claude? also is python installed for everyone to use?
+**Ran:** `brew install --cask codex claude-code 2>&1 | tail -6; ls -l /opt/homebrew/bin/codex /opt/…`; `ls -ld /opt /opt/homebrew /opt/homebrew/bin /opt/homebrew/Caskroom /opt/homebrew/Caskroom…`; `git pull --rebase -q 2>&1 | head -2; python3 - <<'EOF' p='docs/setup.md';s=open(p).read()…`
+**Reply:** I installed Codex and Claude Code with Homebrew, and Python is already available to everyone.
+
+**Codex:** now in `/opt/homebrew/bin/codex` (version 0.172.0), which every teammate can run. Each teammate still has to log in once on your Mac with `ssh ctrl`, then `codex login`, because the Codex app doesn't bring their login over the way Claude's does.
+
+**Claude:** teammates using the Claude desktop app didn't need anything, since it installs Claude Code into their own account on first connect. Bu…
+**Handoff:**
+- Changed: installed Homebrew casks `codex` and `claude-code` (both in `/opt/homebrew/bin`, usable by every account); `docs/setup.md` documents the shared tools and how to use Python with virtualenvs. Commit `0ff9e75`, pushed; shared checkout pulled.
+- Decisions: Homebrew system-wide installs instead of opening up the owner's home folder.
+- Open: teammates must run `codex login` once on the host; Node isn't available to teammates (`brew install node` if needed); no real teammate login tested yet.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:46 · nicolaslee · 🟣 claude · 1 min
+**Asked:** so just summarize result of our setup: how does it look for my teammates, from setup to work, and how does it look for me?
+**Reply:**
+Here's how the finished setup works for each side.
+
+## For your teammates
+
+**One-time setup on their laptop (about 2 minutes)**
+1. They already sent you their public key, and it's installed.
+2. They paste this into `~/.ssh/config`, with their own username:
+   ```
+   Host ctrl-jump
+       HostName 16.171.22.108
+       User jump
+
+   Host ctrl
+       HostName localhost
+       Port 2222
+       User dongyoon
+       ProxyJump ctrl-jump
+   ```
+3. They test it with `ssh ctrl`, which logs them into your Mac as their own user.
+
+There's nothing to clone, install, or set up on GitHub.
+
+**Daily work**
+- **Claude desktop** (Code tab) → SSH → `ctrl` → `/Users/Shared/ctrlteam/ctrl-team-ssh`. Claude runs on your Mac under their own account and their own Claude login.
+- **Codex desktop** → Settings → Connections → `ctrl`, same folder. The first time, they run `codex login` once on your Mac.
+- Or VS Code/Cursor Remote-SSH, or plain `ssh ctrl` in a terminal.
+
+**What they work in**
+- Everyone edits the same shared checkout live, so there's no syncing. Their own experiments go in their personal folder (`/dongyoon/`, …), and main code goes in `src/`.
+- `git commit`, `git pull` and `git push` just work. Pushes go through the team deploy key, and commits show their username.
+- Python uses virtual environments (`uv venv`). `claude`, `codex`, `python3`, `uv` and `git` are all on their PATH.
+- To see what others are doing: `.ai/now.md` shows who is working on what right now, and `.ai/log.md` holds summ…
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:49 · nicolaslee · 🟣 claude · 1 min
+**Asked:** write textblock for teammates. keep info they need, but be short. if info other than setup, you can point to docs in github
+**Reply:**
+Here's a message you can send as-is. The docs links point to files in the shared checkout on the host rather than GitHub, because teammates aren't collaborators and can't open the private repo there.
+
+```
+Hi all, our shared dev machine is ready 🎉 Everything runs on my laptop; you connect over SSH.
+
+1) Add this to ~/.ssh/config (Windows: C:\Users\<you>\.ssh\config).
+   Replace <username> with yours: dongyoon / minseon / johan / vlad
+
+Host ctrl-jump
+    HostName 16.171.22.108
+    User jump
+
+Host ctrl
+    HostName localhost
+    Port 2222
+    User <username>
+    ProxyJump ctrl-jump
+
+   (If the key you sent me isn't your default ~/.ssh/id_ed25519, add
+   "IdentityFile ~/.ssh/<that-key>" to BOTH blocks.)
+
+2) Test: ssh ctrl  → you're on my Mac as your own user.
+
+3) Work in /Users/Shared/ctrlteam/ctrl-team-ssh (one shared folder, everyone edits live), via:
+   - Claude desktop → Code → SSH → host "ctrl" → that folder (Claude installs itself)
+   - Codex desktop → Settings → Connections → "ctrl" (first time: ssh ctrl, then run codex login)
+   - or VS Code/Cursor Remote-SSH → "ctrl"
+
+Good to know:
+- Your experiments go in /<username>/, shared code in src/.
+- git pull/push just work, no GitHub access needed.
+- Python: use a venv (uv venv && source .venv/bin/activate).
+- Tell your agent "catchup" to see what others are working on.
+- More in docs/setup.md and AGENTS.md in that folder.
+
+If ssh ctrl doesn't connect, ping me.
+```
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:50 · nicolaslee · 🟣 claude · 1 min
+**Asked:** the teammates now, they can see files, live changes, work on claude desktop right? how exactly can they see live files that is synced with my mac share/ctrl/?
+**Reply:**
+Yes, they can see and edit the files live. But nothing is synced: there is only **one copy of the files, on your Mac**, in `/Users/Shared/ctrlteam/ctrl-team-ssh`. Your teammates' apps don't copy that folder to their laptops; they work on it directly over SSH.
+
+```
+teammate's laptop                          your Mac
+┌──────────────────────┐   SSH (via AWS)   ┌──────────────────────────────────────┐
+│ Claude desktop / IDE │ ────────────────▶ │ /Users/Shared/ctrlteam/ctrl-team-ssh │
+│ (the window only)    │ ◀──────────────── │ ← the only copy of the files         │
+└──────────────────────┘  views and edits  │ Claude Code, Python, git run here    │
+                                           └──────────────────────────────────────┘
+```
+
+**How each way of working sees the files**
+
+- **Claude desktop over SSH:** Claude Code runs on your Mac as their user. When their Claude edits a file, it changes the real file in the shared folder right away. In their app they see the conversation, Claude's edits and diffs, and command output. It's not a full file browser, though, so it's not the best way to just look around.
+- **VS Code / Cursor Remote-SSH:** this is the best way to *see* files live. The file explorer and editor show your Mac's folder directly. If you or their Claude change a file, the open editor updates within a second or two. When they save, the file on your Mac changes.
+- **Terminal (`ssh ctrl`):** they use `ls`, `cat` and so on, also directly on your Mac.
+- **You:** use Find…
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:56 · nicolaslee · 🟣 claude · 1 min
+**Asked:** edit msg for teammates. remoe that icon fom intro. remove if the key you setn me .... add 'if you want to see files open vsc remote ssh'. this good to know, add repo link, basic repo intro, python venv, short explanation how this claude collab works, not how thats in repo but what they can
+**Ran:** `cd /Users/Shared/ctrlteam/ctrl-team-ssh && head -12 README.md && head -20 docs/challenge.…`
+**Reply:**
+Here's the updated message, ready to send:
+
+```
+Hi all, our shared dev machine is ready. Everything runs on my laptop; you connect over SSH.
+
+Repo: https://github.com/nicolaslee2000/ctrl-team-ssh
+Challenge: a mobile robot (cobot arm on a rover) that lays paving stones from a digital plan,
+partner Schlun Bau. Full brief in docs/challenge.md.
+
+1) Add this to ~/.ssh/config (Windows: C:\Users\<you>\.ssh\config).
+   Replace <username> with yours: dongyoon / minseon / johan / vlad
+
+Host ctrl-jump
+    HostName 16.171.22.108
+    User jump
+
+Host ctrl
+    HostName localhost
+    Port 2222
+    User <username>
+    ProxyJump ctrl-jump
+
+2) Test: ssh ctrl  → you're on my Mac as your own user.
+
+3) Work in /Users/Shared/ctrlteam/ctrl-team-ssh:
+   - Claude desktop → Code → SSH → host "ctrl" → that folder (Claude installs itself)
+   - Codex desktop → Settings → Connections → "ctrl" (first time: ssh ctrl, then run codex login)
+   - To see the files: VS Code/Cursor → Remote-SSH → "ctrl" → open that folder
+
+How we work together:
+- There's one copy of the code, on my Mac. Everyone edits it live: changes show up
+  for everyone instantly, no syncing or pulling between us.
+- Each of us runs our own Claude/Codex with our own account. Agents can see what
+  the others are doing: ask yours "catchup" for a briefing on who's working on what
+  and what was decided.
+- Two people editing the same file at once overwrite each other, so experiment in
+  your own folder /<username>/ and put shared code in src/.
+
+Go…
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+

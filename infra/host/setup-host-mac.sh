@@ -7,7 +7,7 @@
 # For every '<name> <public key>' line in TEAM_KEYS (infra/team.env) it:
 #   - creates a macOS user <name> (random password, login is by SSH key only)
 #   - installs the key, adds the user to the team group (+ SSH access group if one exists)
-#   - sets up their shell: Homebrew PATH, umask 002, git safe.directory
+#   - sets up their shell: Homebrew PATH, team Python ($PYTHON_FORMULA), umask 002, git safe.directory
 #   - sets a placeholder git name/email (<name>, <name>@ctrlteam.local) if they have none
 # And once:
 #   - creates the team group and the shared folder (group-writable, inherited ACL)
@@ -54,11 +54,16 @@ setup_shell() {  # $1 = user
   local u="$1" home="/Users/$1"
   local block="# >>> ctrlteam >>>
 [ -x /opt/homebrew/bin/brew ] && eval \"\$(/opt/homebrew/bin/brew shellenv)\"
+# team Python: python3/pip/uv default to $PYTHON_FORMULA, not Homebrew's newest
+[ -d /opt/homebrew/opt/$PYTHON_FORMULA/libexec/bin ] && export PATH=\"/opt/homebrew/opt/$PYTHON_FORMULA/libexec/bin:\$PATH\"
 umask 002
 # <<< ctrlteam <<<"
-  if ! grep -q ">>> ctrlteam >>>" "$home/.zprofile" 2>/dev/null; then
-    if (( DRY )); then echo "  [dry-run] append ctrlteam block to $home/.zprofile"
-    else printf '\n%s\n' "$block" >> "$home/.zprofile"; chown "$u" "$home/.zprofile"; fi
+  # Replace the managed block every run, so changes here reach existing users too.
+  if (( DRY )); then echo "  [dry-run] (re)write ctrlteam block in $home/.zprofile"
+  else
+    touch "$home/.zprofile"
+    sed -i '' '/^# >>> ctrlteam >>>$/,/^# <<< ctrlteam <<<$/d' "$home/.zprofile"
+    printf '%s\n' "$block" >> "$home/.zprofile"; chown "$u" "$home/.zprofile"
   fi
   # Run git from the user's home: the new user can't read the owner's cwd (e.g. ~/Desktop),
   # and git aborts when it can't read the current directory.

@@ -58,9 +58,9 @@ The project lives at **`/Users/Shared/ctrlteam/ctrl-team-ssh`** (one shared chec
   your `~/.zshrc` (your account only — never the shared folder).
 
 **Tools on the host** (Homebrew, `/opt/homebrew/bin`, on everyone's PATH): `claude`, `codex`,
-`python3` (3.15), `uv`, `git`. Homebrew Python blocks global `pip install`, so use a virtualenv —
-`uv venv && source .venv/bin/activate && uv pip install …` (`uv venv --python 3.12` if a library
-doesn't support 3.15 yet). No Node for teammates; ask the host to `brew install node` if needed.
+`python3` (**3.12**, set by `PYTHON_FORMULA` in `infra/team.env`; `.python-version` pins it for `uv`),
+`uv`, `git`. Global `pip install` is blocked, so use a virtualenv:
+`uv venv && source .venv/bin/activate && uv pip install …`. No Node for teammates; ask the host to `brew install node` if needed.
 Installing system-wide tools affects everyone: ask the host first.
 
 Git works out of the box: `git pull` / `git push` in the shared checkout use a team deploy key
