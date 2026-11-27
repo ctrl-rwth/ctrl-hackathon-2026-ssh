@@ -1,4 +1,4 @@
-# ctrl team sssh
+# ctrl team ssh
 
 Hackathon project — robotics.
 
