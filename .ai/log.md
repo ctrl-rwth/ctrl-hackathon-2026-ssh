@@ -780,3 +780,328 @@ How we work together:
 Go…
 **Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
 
+### 11-27 18:12 · nicolaslee · 🟣 claude · 3 min
+**Asked:** make our python version installed 3.12, 3.15 is too new
+**Files:** `infra/host/setup-host-mac.sh`
+**Ran:** `brew install python@3.12 2>&1 | tail -3; ls /opt/homebrew/opt/python@3.12/libexec/bin/; /…`; `python3 - <<'EOF' p='infra/team.env';s=open(p).read() a='# Shared working folder on the h…`; `S=/private/tmp/claude-501/-Users-nicolaslee-Desktop-repo-ctrl-team-ssh/3efb245d-04e1-4a2d…`; `echo 3.12 > .python-version && uv python find && git check-ignore -v .python-version; ech…`; `python3 - <<'EOF' p='docs/setup.md';s=open(p).read() a=''''python3' (3.15), 'uv', 'git'.…`
+**Reply:** The team now uses Python 3.12 (3.12.16), pushed as `edae514`. I checked it on your account but haven't seen it from a teammate's login yet.
+
+- **Installed** `python@3.12` with Homebrew. I left 3.15 installed because other Homebrew tools depend on it (awscli, ollama, mlx).
+- **`python3` and `pip` now mean 3.12** for every account on your Mac, yours included. The setup script puts 3.12 first on everyone's PATH, set by `PYTHON_FORMULA="python@3.12"` in [infra/team.env](infra/team.env). On your acc…
+**Handoff:**
+- Changed: installed Homebrew `python@3.12`; `infra/team.env` has `PYTHON_FORMULA`; `setup-host-mac.sh` puts it first on PATH and rewrites the managed `.zprofile` block every run; `.python-version` set to `3.12`; `docs/setup.md` updated. Commit `edae514`, pushed; shared checkout pulled.
+- Decisions: kept 3.15 installed (other Homebrew tools depend on it) and changed the PATH order instead of relinking Homebrew's `python3`.
+- Open: not yet checked from a teammate's login; teammates who are already connected must reconnect.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 18:15 · nicolaslee · 🟣 claude · 1 min
+**Asked:** based on this + the robot model we are gonna use, tell me how it fits. also explain ros2 in bit simpler words
+**Ran:** `git log --oneline -5 && cat docs/challenge.md; echo ----; cat .ai/now.md 2>/dev/null | he…`
+**Reply:** ## ROS 2 in simple words
+
+Think of the robot as a **team of small programs talking in a group chat**.
+
+- Each program does one job, like "drive the wheels", "look through the camera" or "move the arm". Each of these programs is a **node**.
+- The chat has channels. A node posts messages to a channel and any node can listen to it. These channels are **topics**. For example, the camera posts pictures to `/camera/image` and the detector listens to that channel.
+- Sometimes one node asks another a q…
+**Handoff:**
+- Changed: nothing (explanation only)
+- Decisions: proposed node split — plan_loader, task_manager, rover nav, arm control (MoveIt 2), vision, qa_checker, rosbag recording
+- Open: confirm topic names, laying-plan format, gripper interface, stone weight vs 5 kg GoFa payload once the base repo and sim arrive Friday
+```
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 18:16 · nicolaslee · 🟣 claude · 1 min
+**Asked:** where does sim come in here? keep in mind im noob in robotic
+**Reply:**
+## Where the sim fits
+
+A **simulator is a video game version of our robot.** It's a 3D world on a laptop with a fake Husky, a fake GoFa arm, fake stones, a fake pallet and a fake camera. The physics are roughly realistic, so stones fall, the arm has weight, and the wheels slip a little.
+
+### The key trick
+
+Remember the group chat idea from before. **Our code can't tell whether it's talking to the real robot or the sim**, because both use the same channels:
+
+```
+                 ┌──────────────► SIM (fake robot on a laptop)
+ OUR CODE  ──────┤   same channels: cmd_vel, camera image, arm commands
+ (nodes)         └──────────────► REAL Husky + GoFa
+```
+
+- Our code posts "drive forward 0.2 m/s" to `cmd_vel`. In the sim the fake rover moves; on the real robot the real wheels turn.
+- The camera node listens to `/camera/image`. In the sim the pictures are rendered by the game engine; on the real robot they come from the real camera.
+
+You write the code once and only change which robot is on the other end.
+
+### Why we need it, especially at a hackathon
+
+1. **There's one real robot and many of us.** Everyone can run their own sim at the same time instead of queueing for the hardware.
+2. **Mistakes are free.** If the arm smashes into the rover in the sim, you press restart. In real life that's a broken €50k robot and our demo is over.
+3. **It's faster to try things.** You can test 20 versions of the pick motion in the sim in the time it takes to try 2 on the real robot.
+4. **We can tes…
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:05 · nicolaslee · 🟣 claude · 1 min
+**Asked:** are we expected to train/finetune model? or is it like connecting existing parts
+**Reply:**
+## Short answer: mostly connecting existing parts. Training is optional.
+
+Nothing in the challenge brief says "train a model". The deliverables are a laid area, plan → pattern, a joint check, a pitch, video, repo, one-pager and a **dataset**. None of them is "a trained model". The jury scores accuracy, autonomy, speed and pattern flexibility. They care whether the stones end up in the right place, not how clever the AI behind it is.
+
+### What's ready-made vs what we build
+
+| Part | Existing tool (we just use it) | What we write |
+|---|---|---|
+| Driving the rover | Husky ROS 2 driver, Nav2 | "Drive to the next spot" |
+| Moving the arm | ABB driver + MoveIt 2 (plans motions for us) | "Go to this pose, close the gripper" |
+| Simulator | Provided by organizers | Nothing |
+| Recording data | `ros2 bag record` | Nothing |
+| **Seeing stones and gaps** | OpenCV, ArUco markers, maybe a pre-trained detector | **This is where the real thinking is** |
+| **The "brain"** | — | **Plan reader + step-by-step task logic (we write this)** |
+
+So the bulk of the work is **gluing parts together plus our own logic**: reading the plan, deciding the order of stones, and the pick → place → check → correct loop.
+
+### Where ML *might* come in (optional)
+
+The only place it naturally fits is **vision**: finding the stone on the pallet and measuring the gaps. There are three ways to do it, from safest to riskiest:
+
+1. **Classic computer vision, no training.** Stones are rectangles in a known colour, so d…
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:06 · nicolaslee · 🟣 claude · 1 min
+**Asked:** what is opencv
+**Reply:**
+## OpenCV in simple words
+
+**OpenCV is a free, very popular toolbox for working with images and video in code.** You use it from Python with `import cv2`.
+
+To a computer, a picture is just a big grid of numbers: one number per pixel, saying how bright or what colour it is. OpenCV is a collection of ready-made tools for doing useful things with that grid, so you don't have to write the maths yourself.
+
+### What it can do
+
+| Tool | What it does | Why it matters for us |
+|---|---|---|
+| **Read a camera** | Grab images or video | Get pictures of the stones |
+| **Colour filtering** | "Keep only grey/red pixels" | Separate stones from sand and background |
+| **Edge detection** | Find sharp lines in the image | Find the outline of each stone |
+| **Find shapes** | "Find the rectangles in this image" | Locate each stone and its corners |
+| **Measure** | Distances and angles between things | **Measure the gap between stones** (the jury's joint check) |
+| **Marker detection (ArUco)** | Find printed QR-like squares and their exact position | Stick a marker on the pallet or ground so the robot knows exactly where things are |
+| **Camera calibration** | Fix lens distortion, convert pixels to millimetres | Turn "the gap is 12 pixels" into "the gap is 3 mm" |
+
+### What a stone check looks like in code
+
+Here's a tiny sketch of the idea:
+
+```python
+import cv2
+
+img  = cv2.imread("stones.jpg")                  # load a photo
+gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)     # make it black & whi…
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:08 · nicolaslee · 🟣 claude · 1 min
+**Asked:** what about connecting real frontier llm like asking claude to analyse image
+**Reply:**
+## Short answer: yes, and it's a good idea, but not as the robot's "eyes"
+
+Claude and similar models can look at a photo and answer questions about it. You send a picture plus a question such as "Is every stone in this row placed correctly? Anything broken or out of place?" and get an answer back within a few seconds. Plugging that into our robot is technically easy: **one extra ROS node that sends a camera snapshot to the Claude API and posts the answer back into ROS.**
+
+What matters is **which job you give it**.
+
+### What an LLM is bad at here
+
+| Job | Why it doesn't fit |
+|---|---|
+| **Exact measurements** ("the gap is 3.2 mm", "the stone sits at x = 412.7 mm") | LLMs look at images like a person glancing at a photo. They're good at understanding a scene, not at precise numbers. OpenCV with a calibrated camera is far more accurate. |
+| **Fast steering** (guiding the arm while it moves) | Each call takes seconds. Robot control loops need answers many times per second. |
+| **Being the only thing the demo depends on** | It needs internet. Hackathon wifi is often bad, and a dropped connection during the live pitch is a disaster. |
+
+It also costs a small amount of money per call, and the same question can get slightly different answers each time.
+
+### What an LLM is great at here
+
+Think of it as **the site supervisor, not the bricklayer**:
+
+1. **Turning a plan into data.** Someone gives a sketch, a photo of a pattern, or a sentence like "herringbone, 1 by 1 metre, border in re…
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:16 · nicolaslee · 🟣 claude · 4 min
+**Asked:** use your skill to do deep research, regarding our entire hackathon project, pavign the say, to win this event
+**Ran:** `which nlm && nlm --version 2>&1 | head -2; cd /Users/nicolaslee/Desktop/repo/ctrl-team-ss…`; `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`; `ls -R docs/ai/2026-11-27-paving-research && rm -r docs/ai/2026-11-27-paving-research && g…`
+**Reply:** I switched to the ERC Tools deep research as you asked, and it's running now. It's still at the first stage, NotebookLM searching for sources. The 9 key questions, 7 topics and 12-section report were set in the intake interview; the full plan is in the transcript above. The finished report will be in Markdown and HTML.
+
+- **Earlier web-search agents:** I stopped all 5 before they wrote anything. I also deleted the folder I had made for them in `docs/ai/`, so nothing is left behind.
+- **Visibili…
+**Handoff:**
+- Changed: nothing in the repo (temporary docs/ai/2026-11-27-paving-research/ folder created and removed)
+- Decisions: switched from local web-search subagents to ERC Tools Deep Research per user; private visibility, Knowledge Platform off; approved plan as-is despite noisy auto-generated queries
+- Dead ends: research_revise_plan did not apply the query clean-up; nlm CLI not installed locally
+- Open: run 28fddd47-b4aa-45d4-b936-ee2d69b6bb89 in progress; fetch result and save to docs/ai/2026-11-27-paving-win-strategy.md when complete
+```
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:16 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Yes, check later
+**Ran:** `sleep 1200; echo "time to check research run"`
+**Reply:**
+The research is still running. NotebookLM is gathering sources for the first two of its 8 topics, and nothing has been written yet.
+
+In 20 minutes I'll check again. If it's finished then, I'll read the report, point out any parts built on the irrelevant sources the messy search queries pulled in, and save it to `docs/ai/2026-11-27-paving-win-strategy.md`. If not, I'll keep checking.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:19 · nicolaslee · 🟣 claude · 2 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`
+**Reply:**
+ERC Deep Research couldn't use Claude as the main researcher, so I've started the Claude web research here instead. Five research agents are now searching the web in parallel, one per topic:
+
+1. Prior art: existing paving and construction robots.
+2. Hardware and ROS 2: the GoFa arm, the Husky rover, and grippers.
+3. Localisation, perception and how to measure joint quality.
+4. Paving rules for Germany, Switzerland and Austria.
+5. Win strategy: the dataset deliverable and the pitch.
+
+Each agent writes its own file into `docs/ai/2026-11-27-paving-research/research/`. When all five are done, I'll combine them into one report at `docs/ai/2026-11-27-paving-win-strategy.md`. A separate fact-check agent then checks the report's numbers and claims against the sources it cites.
+
+- **Second ERC run:** I left it as an unapproved draft, so it will never start. ERC Tools has no setting to make Claude the main researcher; even after I asked, the plan kept NotebookLM.
+- **First ERC run (NotebookLM):** still running. My 20-minute timer will check it, and I'll compare its report with the Claude one once both are in.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:22 · nicolaslee · 🟣 claude · 5 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`
+**Reply:**
+The win-strategy research is done, and its file is written: 1 of 5. The other four agents are still searching.
+
+One early finding worth knowing now: there's nothing online about the organiser "CTRL.evOP". Schlun Bau is most likely SCHLUN Baugruppe in Gangelt, near Aachen, a civil-works and building company. The agent also drafted questions to ask the organisers at Friday's presentation, including how the jury criteria are weighted, whether a backup demo video is allowed, and what format the laying plan comes in.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:23 · nicolaslee · 🟣 claude · 6 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`
+**Reply:**
+Two of the five topics are done: localisation and perception, plus win strategy.
+
+The localisation research has the key technical recommendation. Don't try to locate the rover to the millimetre. Instead, use a physical reference edge with AprilTag markers on it, and place each stone relative to the stones already laid, using the wrist camera. Then measure and correct at most twice. This matches how ETH's on-site building robot reached about 7 mm maximum error.
+
+It also flags a risk: the GoFa's force-control option needs an extra force sensor, so we shouldn't count on pushing stones into place by force.
+
+The other three agents (prior art, hardware and ROS 2, paving rules) are still running.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:23 · nicolaslee · 🟣 claude · 6 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`
+**Reply:**
+Three of the five topics are done. Paving rules has just finished, based on the 2024 guidelines from the German concrete paving association.
+
+The numbers for our demo:
+- **Joints:** 4 mm wide, within ±1 mm, never under 3 mm.
+- **Height:** neighbouring stones may differ by at most 2 mm.
+- **Stones:** a standard 20×10×8 cm paver weighs about 3.5 kg, so it fits the smallest GoFa variant.
+
+The three agents disagree slightly on the joint tolerance (4±2, 3–5 and 4±1 mm). The report will use 4±1 mm, because that agent read the guideline itself while the others relied on secondary sources.
+
+Two agents are still running: prior art, and hardware with ROS 2.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:24 · nicolaslee · 🟣 claude · 6 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`
+**Reply:**
+Four of the five topics are done. Prior art is the latest. Its main finding: no robot on the market today lays paving stones one by one. The machines that are sold either have people arrange the stones (Tiger-Stone) or set a whole factory layer at once (Optimas PaveJet). So a stone-by-stone cobot is a real gap, which is good for the pitch.
+
+It also confirms what the localisation research found: millimetre accuracy only comes from checking each stone against the ones already laid. Two new warnings:
+- **Rotation is the hardest error to fix.** A stone that ends up slightly turned is what earlier systems struggled with most.
+- **We won't know exactly where the stone sits in the gripper.** We'll have to measure it after picking.
+
+Only the hardware and ROS 2 agent is still running.
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:25 · vlad · 🟣 claude
+**Session:** `.ai/sessions/claude-vlad-154ca75d-d286-4b09-b6a5-74af6ee76c40.md`
+
+### 11-27 19:26 · nicolaslee · 🟣 claude · 9 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Files:** `docs/ai/2026-11-27-paving-win-strategy.md`
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh/docs/ai/2026-11-27-paving-research/resear…`
+**Reply:**
+The combined report from the Claude web research is written: [docs/ai/2026-11-27-paving-win-strategy.md](../../2026-11-27-paving-win-strategy.md). A fact-check agent is now comparing its numbers against the research files and the original web pages. Treat the report as a draft until that check finishes.
+
+The main recommendation: **build a "stop, sense, lay" robot.**
+- Park the rover roughly, then re-locate it against fixed AprilTag markers at every stop.
+- Place each stone relative to the stones already laid, using the wrist camera.
+- Measure every joint and show the numbers live.
+
+Speed is a contest we can't win, since clamp machines lay over 1,000 m² a day. Measured accuracy, zero-touch autonomy and "any pattern from a file" are where we can win.
+
+Three surprises from the research:
+- **The arm driver is the biggest software risk.** The standard ROS 2 driver for ABB arms doesn't support the GoFa's controller. Plan on a simpler fallback: Python commands over ABB's web interface that run a short pick-and-place program on the controller itself. Only switch if the organisers' base repo gives us a working driver.
+- **The weight budget is tight.** A GoFa 5 with its controller weighs 52 kg on the rover, and a GoFa 10 with its controller would use the whole 75 kg payload. On a GoFa 5, a 3.5 kg stone leaves only about 1.5 kg for the gripper.
+- **No product today lays paving stones one by one.** That gap is the pitch: patterns from a file plus an automatic quality report.
+
+The report…
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:27 · nicolaslee · 🟣 claude · 1 min
+**Asked:** somehow my promtps are not activating hook to write to files
+**Ran:** `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; ls -la .claude .ai 2>&1; cat .claude/set…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; ls .ai/hooks .ai/sessions; cat .ai/now.m…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; cat .ai/.now.json; echo; ls -la .ai/sess…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; ls -la /Users/Shared/ctrlteam/ctrl-team-…`; `cd /Users/Shared/ctrlteam/ctrl-team-ssh; cat .ai/now.md; grep '^### ' .ai/log.md | tail -…`
+**Reply:** Your hook isn't broken. Your prompts are being logged in the wrong folder.
+
+**What's happening:** this session runs in your own copy of the repo at `~/Desktop/repo/ctrl-team-ssh`. The hook always writes to the `.ai/` folder of the repo it runs from. So right now it writes to **your copy's** `.ai/`, which is working fine: [.ai/now.md](.ai/now.md) already shows this exact prompt as "working" at 19:27, and your last research turn is in [.ai/log.md](.ai/log.md).
+
+The team reads the **shared checkou…
+**Handoff:**
+- Decisions: hook and settings are correct; the cause is that this session runs in a personal clone, so it logs into that clone's `.ai/` instead of the shared host checkout
+- Open: user to choose between working in `/Users/Shared/ctrlteam/ctrl-team-ssh` or changing `repo_root()` to write to the shared `.ai/`; paving research docs exist only in the personal clone, uncommitted
+**Session:** `.ai/sessions/claude-nicolaslee-2f10eb78-9ae0-43f7-8761-ee7e663c8f83.md`
+
+### 11-27 19:28 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Use shared checkout
+**Ran:** `ls /Users/Shared/ctrlteam/ctrl-team-ssh/docs/ai/ 2>&1; ls /Users/nicolaslee/Desktop/repo/…`
+**Reply:** Nothing needs to change in the code. Start your Claude sessions with this as the working folder:
+
+```
+/Users/Shared/ctrlteam/ctrl-team-ssh
+```
+
+In the Code tab, choose that folder when you start a new session. In a terminal, run:
+
+```bash
+cd /Users/Shared/ctrlteam/ctrl-team-ssh && claude
+```
+
+From then on, each prompt will show up in the team's `.ai/now.md` and each finished turn in `.ai/log.md`, alongside everyone else's. This current session is still running in your personal clone, so it will…
+**Handoff:**
+- Decisions: the team works from the shared checkout `/Users/Shared/ctrlteam/ctrl-team-ssh` rather than personal clones; the hook stays unchanged
+- Open: the paving research docs exist only in the personal clone `~/Desktop/repo/ctrl-team-ssh/docs/ai/`, waiting on the user's OK to copy them into the shared checkout; nothing committed
+**Session:** `.ai/sessions/claude-nicolaslee-2f10eb78-9ae0-43f7-8761-ee7e663c8f83.md`
+
+### 11-27 19:29 · nicolaslee · 🟣 claude · 12 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Files:** `docs/ai/2026-11-27-paving-win-strategy.md`
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh/docs/ai/2026-11-27-paving-research/resear…`
+**Reply:** The Claude web research is finished and fact-checked. The report is [docs/ai/2026-11-27-paving-win-strategy.md](../../2026-11-27-paving-win-strategy.md). The five topic files and the fact-check are in `docs/ai/2026-11-27-paving-research/`.
+
+**Fact-check:** it passed, with small fixes and nothing serious. Every load-bearing number it checked against the original source matched: Husky payload, the ROS 2 driver gap, ETH's 7 mm, Technion's 0.2 mm / 0.3°, the Spot bricklaying error, the 13,000-hour…
+**Handoff:**
+- Changed: added docs/ai/2026-11-27-paving-win-strategy.md (synthesis) and docs/ai/2026-11-27-paving-research/ (plan, 5 research files, QA review); nothing committed
+- Decisions: Claude web research run locally because ERC Deep Research can't use Claude as primary researcher; "stop, sense, lay" with per-stone relative placement; RWS 2 + RAPID as arm-control fallback; report both 4±1 and 4±2 mm joint bands
+- Dead ends: ERC research_revise_plan can't change queries or primary_researcher; second ERC run left as unapproved draft (52da85e9)
+- Open: ERC NotebookLM run 28fddd47 still running — compare its report when done; verify BG BAU 24% and shortage-list status before pitch slides; confirm hardware/driver/stone/plan-format questions at Friday's presentation
+```
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
+### 11-27 19:36 · nicolaslee · 🟣 claude · 19 min
+**Asked:** run another deep research. this time, we use web, so claude cli as main researcher
+**Files:** `docs/ai/2026-11-27-paving-win-strategy.md`
+**Ran:** `mkdir -p docs/ai/2026-11-27-paving-research/research docs/ai/2026-11-27-paving-research/r…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh/docs/ai/2026-11-27-paving-research/resear…`; `sleep 1800; echo "time to check research run"`
+**Reply:**
+The ERC NotebookLM run is still searching for sources. It's about halfway through its 8 topics and is now indexing the hardware and paving-rules sources. It hasn't started writing its report yet.
+
+I've set a 30-minute timer. When the report is ready, I'll read it, compare it with the Claude web report, and add anything new or contradictory to `docs/ai/2026-11-27-paving-win-strategy.md`. The Claude report can be used as it is in the meantime.
+
+The research docs still aren't committed. Want me to commit them now, or wait until the NotebookLM report is merged in?
+**Session:** `.ai/sessions/claude-nicolaslee-6037722f-f4cd-4968-b009-7237a8d149bd.md`
+
