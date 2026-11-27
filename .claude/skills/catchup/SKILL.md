@@ -5,8 +5,8 @@ description: Brief the user on what the rest of the team and their agents (Claud
 
 1. Read `.ai/now.md` — who is working right now and on what.
 2. Read the last ~10 entries of `.ai/log.md` (entries start with `### `).
-3. Only if a question needs more detail, search the matching file in `.ai/sessions/`
-   (`grep`/targeted reads — never read a whole session file, they can be several MB).
+3. Only if a question needs more detail, search the matching session in `.ai/sessions/`
+   (prefer the readable `.md`; use `grep`/targeted reads rather than reading it whole).
 4. Reply with a short briefing:
    - **Now:** who is doing what
    - **Recently done:** one line per entry that matters

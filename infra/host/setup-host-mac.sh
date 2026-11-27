@@ -7,7 +7,7 @@
 # For every infra/team/keys/<name>.pub it:
 #   - creates a macOS user <name> (random password, login is by SSH key only)
 #   - installs the key, adds the user to the team group (+ SSH access group if one exists)
-#   - sets up their shell: Homebrew PATH, umask 002, team tools on PATH, git safe.directory
+#   - sets up their shell: Homebrew PATH, umask 002, git safe.directory
 # And once:
 #   - creates the team group and the shared folder (group-writable, inherited ACL)
 #   - disables SSH password login (keys only)
@@ -41,10 +41,9 @@ dseditgroup -o read com.apple.access_ssh >/dev/null 2>&1 && ssh_group_exists=1
 # --- shared folder -----------------------------------------------------------
 ACL="group:$TEAM_GROUP allow read,write,append,execute,delete,list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit"
 say "Shared folder: $SHARED_DIR"
-run mkdir -p "$SHARED_DIR/.tmux"
+run mkdir -p "$SHARED_DIR"
 run chown -R "$OWNER:$TEAM_GROUP" "$SHARED_DIR"
 run chmod 2775 "$SHARED_DIR"
-run chmod 2770 "$SHARED_DIR/.tmux"
 if ! ls -led "$SHARED_DIR" 2>/dev/null | grep -q "group:$TEAM_GROUP"; then
   run chmod -R +a "$ACL" "$SHARED_DIR"
 fi
@@ -55,7 +54,6 @@ setup_shell() {  # $1 = user
   local block="# >>> ctrlteam >>>
 [ -x /opt/homebrew/bin/brew ] && eval \"\$(/opt/homebrew/bin/brew shellenv)\"
 umask 002
-export PATH=\"$SHARED_DIR/ctrl-team-ssh/bin:\$PATH\"
 # <<< ctrlteam <<<"
   if ! grep -q ">>> ctrlteam >>>" "$home/.zprofile" 2>/dev/null; then
     if (( DRY )); then echo "  [dry-run] append ctrlteam block to $home/.zprofile"

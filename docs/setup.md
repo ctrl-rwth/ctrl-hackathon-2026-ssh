@@ -6,14 +6,14 @@ uni WiFi (eduroam) won't let laptops connect to each other directly.
 ```
 teammate laptop ──ssh──▶ AWS VM (16.171.22.108, "jump") ──reverse tunnel──▶ host laptop
                                                                          ├─ /Users/Shared/ctrlteam/ctrl-team-ssh  (one shared checkout)
-                                                                         ├─ each person: own macOS user, own Claude/Codex login
-                                                                         └─ tmux sessions everyone can watch
+                                                                         └─ each person: own macOS user, own Claude/Codex login
 ```
 
 - **Code:** one checkout, everyone edits it live — no syncing.
-- **Agents:** each person runs Claude / Codex in their own tmux session (`team-session`).
-- **Watching:** `team-watch alice` shows Alice's live Claude/Codex (read-only).
-- **Context:** hooks write every finished agent turn to `.ai/log.md`; `.ai/now.md` shows who is doing what. Agents read both (see `AGENTS.md`). Say "catchup" to get a briefing.
+- **Agents:** each person runs Claude / Codex normally, in the shared folder, with their own account.
+- **Seeing each other's work:** after every finished agent turn, hooks update `.ai/now.md` (who is
+  doing what), `.ai/log.md` (short summary) and `.ai/sessions/` (the full conversation, readable `.md`).
+  Agents read these too (see `AGENTS.md`). Say "catchup" to get a briefing.
 - **Big files:** never through the VM (slow, and AWS charges for traffic). Pre-download, USB stick, or Ethernet cable — see the end of this file.
 
 ---
@@ -37,7 +37,7 @@ blocks from the script into `C:\Users\<you>\.ssh\config` by hand.
 
 ## 2. Host — one-time setup
 
-Prerequisites: `brew install tmux`, AWS VM reachable as `ssh aws-robot-vpn`.
+Prerequisite: AWS VM reachable as `ssh aws-robot-vpn`.
 
 1. Put every teammate's key in `infra/team/keys/<username>.pub`.
 2. Create accounts, team group, shared folder, key-only SSH:
@@ -80,15 +80,15 @@ project hook (Codex skips new hooks until they're reviewed).
 
 ## 4. Daily use
 
-| Do | Command |
+Connect (`ssh ctrl` or VS Code Remote-SSH), open `/Users/Shared/ctrlteam/ctrl-team-ssh`, run `claude` or `codex` as usual.
+
+| Want to know | Open |
 |---|---|
-| Start/attach your session, run agents inside | `team-session` |
-| Who has a session | `team-watch` |
-| Watch Alice live (detach: `Ctrl-b d`) | `team-watch alice` |
-| Let Bob type in your session / revoke | `team-session --allow-write bob` / `team-session --revoke bob` |
-| What's everyone doing | open `.ai/now.md` (VS Code preview refreshes live) |
-| Recent agent work | `.ai/log.md` — or tell your agent **"catchup"** |
-| Continue someone's conversation (your own branch of it) | read the session in `.ai/sessions/`, or ask your agent about it |
+| Who is doing what right now | `.ai/now.md` (VS Code Markdown preview refreshes when it changes) |
+| What has been done, decisions, open issues | `.ai/log.md` — or tell your agent **"catchup"** |
+| Exactly what happened in someone's conversation | `.ai/sessions/<tool>-<name>-<id>.md` |
+
+Updates appear when an agent **finishes** a turn, not while it is still working.
 
 ## 5. Agent log (`.ai/`)
 
@@ -97,7 +97,7 @@ project hook (Codex skips new hooks until they're reviewed).
 | `.ai/log.md` | One entry per finished agent turn: who, tool, prompt, files, commands, reply/Handoff, session link. Last 50 entries. | yes |
 | `.ai/archive/` | Older log entries by month | yes |
 | `.ai/now.md` | Who is working / idle right now | no |
-| `.ai/sessions/` | Full session files (secrets redacted), one per person+session | no |
+| `.ai/sessions/` | Full conversations, one per person+session: `.md` readable for people, `.jsonl` raw for agents (secrets redacted) | no |
 | `.ai/hooks/agent_log.py` | The hook (Claude: `.claude/settings.json`, Codex: `.codex/hooks.json`) | yes |
 
 Hook problems never interrupt the agent; they're written to `.ai/.hook-errors.log`.
@@ -108,7 +108,6 @@ Redaction catches common key/token formats, not everything — don't paste secre
 - **`ssh ctrl` hangs / refused:** host tunnel down → on host `infra/host/tunnel.sh status` / `logs`.
 - **Eduroam blocks port 22 outbound:** test `ssh ctrl-jump` from campus. If blocked, run SSH on
   443 on the VM as well (open 443 in the AWS security group) and set `Port 443` for `ctrl-jump`.
-- **`team-watch` says not accessible:** the owner must (re)run `team-session` so it grants the team access.
 - **Git "dubious ownership":** the setup script adds `safe.directory`; re-run it for new users.
 - **Permission denied on files someone else created:** check `umask` is `0002` (`ssh ctrl` again after setup), or ask the host to run `sudo chmod -R +a "group:ctrlteam allow read,write,append,delete,file_inherit,directory_inherit" /Users/Shared/ctrlteam`.
 

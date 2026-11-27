@@ -38,11 +38,11 @@ Keep it short. Skip bullets that are empty.
 
 ## Catch-up
 If your user says **"catchup"** (or `/catchup`): read `.ai/now.md` and the recent `.ai/log.md`
-entries, open a session file in `.ai/sessions/` only if you need detail (search it, don't read
-it whole — they can be several MB), then give a short briefing: who is doing what, recent
+entries, open a session in `.ai/sessions/` only if you need detail (prefer the readable `.md`;
+search it rather than reading it whole), then give a short briefing: who is doing what, recent
 decisions, open problems, and anything that touches your user's current task.
 
 ## Layout
 `scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`) · `data/` local-only
-big files · `infra/` team setup (SSH, tunnel) · `bin/` team tools · `.ai/` shared agent log (written by hooks).
+big files · `infra/` team setup (SSH, tunnel) · `.ai/` shared agent log (written by hooks).
 Code structure is not decided yet — agree on new top-level folders with the team before creating them.

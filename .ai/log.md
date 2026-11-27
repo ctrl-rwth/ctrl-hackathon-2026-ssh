@@ -166,3 +166,168 @@ I added the organizer Q&A to [docs/challenge.md](docs/challenge.md). Every agent
 Nothing is committed yet: the brief, this Q&A, the folder cleanup and `.ai/log.md` are all pending. Should I commit and push it all now, or wait?
 **Session:** `.ai/sessions/claude-nicolaslee-4d17de14-c736-4c11-81e6-d1fdf3164759.jsonl`
 
+### 11-27 16:50 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Commit the working tree changes with a sensible message.
+**Ran:** `git status --short && git diff --stat && git add .gitignore AGENTS.md README.md data/READ…`; `git commit -q -F - <<'EOF' Add challenge brief and slim the repo to basic setup - docs/ch…`
+**Reply:**
+I committed everything to `main` as **`2fc02f7` "Add challenge brief and slim the repo to basic setup"**.
+
+The commit contains:
+- **The challenge brief** ([docs/challenge.md](docs/challenge.md)), including the organizer Q&A.
+- **The removed folders:** `robot/`, `perception/`, `sim/`, `ml/`, `configs/` and `models/`.
+- **The updated docs and settings:** README, AGENTS.md, `.gitignore`, `data/README.md` and `docs/setup.md`.
+- **The first agent log entries** in `.ai/log.md`. It still includes the empty entry left over from testing the hook fix. It's harmless, but I can remove it if you'd like a clean log.
+
+I added each file by name rather than with `git add -A`, as AGENTS.md asks. Nothing else was left uncommitted.
+
+It isn't pushed yet: your `main` is 1 commit ahead of GitHub. Should I push it now, or wait?
+**Session:** `.ai/sessions/claude-nicolaslee-4d17de14-c736-4c11-81e6-d1fdf3164759.jsonl`
+
+### 11-27 16:50 · nicolaslee · 🟣 claude · 1 min
+**Asked:** Push
+**Ran:** `git push -q && git status -sb | head -1 && git log --oneline -1 origin/main`
+**Reply:**
+I pushed the commit, and your local `main` now matches GitHub. The latest commit there is `2fc02f7` "Add challenge brief and slim the repo to basic setup".
+**Session:** `.ai/sessions/claude-nicolaslee-4d17de14-c736-4c11-81e6-d1fdf3164759.jsonl`
+
+### 11-27 16:54 · nicolaslee · 🟣 claude · 1 min
+**Asked:** summarize again, how we work with claude with each other again?
+**Reply:**
+Here's how the team will work together with Claude (and Codex) once the setup is live:
+
+## The basic idea
+
+**Everyone works on one laptop (yours)**, in one shared copy of the repo. Nobody syncs code. Each person uses their own Claude account.
+
+```
+teammate's laptop ──ssh ctrl──▶ AWS VM (doorway) ──tunnel──▶ your Mac
+                                                    └─ /Users/Shared/ctrlteam/ctrl-team-ssh
+```
+
+## A typical day for each person
+
+1. **Connect:** `ssh ctrl`, or VS Code / Cursor Remote-SSH to `ctrl`.
+2. **Start your session:** `team-session`. This opens your own terminal session (tmux) on the shared laptop.
+3. **Run Claude (or Codex) inside it**, logged in with your own account.
+4. **Work on your part**, in the same shared folder as everyone else.
+
+## Seeing each other's work
+
+| What you want | How |
+|---|---|
+| **Watch someone's Claude live** | `team-watch alice` (read-only, detach with `Ctrl-b d`) |
+| **Type into someone's Claude** (for example a follow-up question) | They run `team-session --allow-write <you>`, then you run `team-watch alice --rw` |
+| **Who's doing what right now** | Open `.ai/now.md` (updates automatically) |
+| **What happened recently** | Read `.ai/log.md`, or just tell your Claude **"catchup"** |
+| **Full detail of someone's conversation** | It's in `.ai/sessions/`. Ask your Claude to search it |
+
+## What happens automatically
+
+Every time anyone's Claude or Codex:
+- **receives a prompt:** `.ai/now.md` shows them as working, with the task
+-…
+**Session:** `.ai/sessions/claude-nicolaslee-4d17de14-c736-4c11-81e6-d1fdf3164759.jsonl`
+
+### 11-27 16:57 · nicolaslee · 🟣 claude · 1 min
+**Asked:** lets relax my requirement. ppl only need to be able view others claude conv, not live or edit their claude session. whats best ideal least complex setup. live as in, after claude finishes output others should be able to see it
+**Reply:**
+With that relaxed requirement, you can **drop the live-watching part (tmux) completely**. The hooks we already have do most of the job. The one gap is that the full conversation copies are raw JSON, which people can't comfortably read.
+
+## Simplest setup
+
+```
+anyone's Claude finishes a turn
+        │  (Stop hook, already in the repo)
+        ▼
+.ai/log.md                    ← short entry: who, prompt, files, reply/Handoff
+.ai/sessions/<who>-<id>.md    ← NEW: the full conversation as readable markdown
+```
+
+Because everyone works in the **same folder on the shared laptop**, those files are visible to everyone the moment they're written. No server, no sync, no dashboard.
+
+**Viewing a conversation:** open `.ai/sessions/alice-….md` in VS Code (Markdown preview, which refreshes when the file changes), or ask your Claude "catchup" or "what did Alice's Claude do about X?".
+
+## What changes compared to now
+
+| Part | Now | Simplified |
+|---|---|---|
+| SSH to shared laptop via AWS | ✅ | ✅ keep, because that's what makes sharing free |
+| Hooks → `log.md`, `now.md` | ✅ | ✅ keep |
+| Full conversation copy | Raw JSON (only agents can read it) | **Add a readable `.md` version**: prompts, Claude's replies, and tool calls shortened to one line each ("✏️ edited robot/ik.py", "▶ ran pytest") |
+| `team-session` / `team-watch` (tmux) | ✅ | ❌ **remove**: no tmux, no per-person sessions, people use Claude however they like |
+
+## What each person then does
+
+1. `ssh ctrl` (or VS Code Remote-SSH), open…
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
+
+### 11-27 16:58 · nicolaslee · 🟣 claude · 1 min
+**Asked:** diff between now.md, log.md, sessions/
+**Reply:**
+They show three levels of detail: what's happening **now**, a **summary** of each finished task, and the **full conversation**.
+
+| | `.ai/now.md` | `.ai/log.md` | `.ai/sessions/` |
+|---|---|---|---|
+| **Answers** | "Who is working on what **right now**?" | "What has been **done**, and what was decided?" | "What **exactly** happened in that conversation?" |
+| **Content** | One row per person and tool: 🟢 working or ⚪ idle, since when, current task | One short entry per finished turn: who, tool, prompt, files changed, commands run, reply or Handoff | The whole conversation: every prompt, reply, file edit and command output |
+| **Size** | A few lines, always | About 10–15 lines per entry, last 50 kept (older ones go to `.ai/archive/`) | Large: often several MB per conversation |
+| **Updated** | When a prompt is sent (→ working) and when Claude finishes (→ idle) | When Claude finishes a turn | When Claude finishes a turn (overwritten with the latest version) |
+| **In git** | No (only meaningful at that moment) | Yes (lasting record) | No (too big, and possibly sensitive) |
+| **Mainly for** | People glancing at it | People and agents (read before starting) | Agents searching for details, or people who want everything |
+
+## Example
+
+**`now.md`:**
+```
+| who   | tool   | status     | since | task                         |
+| alice | claude | 🟢 working | 14:32 | add IK solver for the arm    |
+| bob   | codex  | ⚪ idle    | 14:10 | camera calibration script    |
+```
+
+**`log.md`** (one e…
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
+
+### 11-27 16:58 · nicolaslee · 🟣 claude · 1 min
+**Asked:** the hook writes to all 3 files?
+**Reply:**
+Yes. It's one script (`.ai/hooks/agent_log.py`), and it writes different files depending on which event triggers it:
+
+| Event | `now.md` | `log.md` | `sessions/` |
+|---|---|---|---|
+| **Prompt sent** (`UserPromptSubmit`) | ✅ marks you 🟢 working, with the task | — | — |
+| **Claude/Codex finishes a turn** (`Stop`) | ✅ marks you ⚪ idle | ✅ adds one entry | ✅ copies the full conversation, with secrets removed |
+
+So a prompt only updates `now.md`, and a finished turn updates all three. Claude triggers it through `.claude/settings.json`, and Codex through `.codex/hooks.json`.
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
+
+### 11-27 16:59 · nicolaslee · 🟣 claude · 1 min
+**Asked:** this looks good. and hook works for both claude and codex? also for this to work claude and codex also needs to have context of this setup automatically, how is this done
+**Ran:** `grep -n -A1 'ctrl-team-ssh' ~/.codex/config.toml; grep -c "🟢 codex" .ai/log.md; grep -c "…`
+**Reply:**
+## Does the hook work for both?
+
+| | Claude | Codex |
+|---|---|---|
+| Hook config | `.claude/settings.json` | `.codex/hooks.json` |
+| Same script | ✅ | ✅ (reads Codex's session format separately) |
+| Tested | ✅ **Working for real:** `.ai/log.md` already has **15 entries** from Claude sessions | ⚠️ **Only tested by hand** on a real Codex session file. Codex hasn't logged anything itself yet (**0 entries**) |
+
+**Codex needs one more step:** your repo is already **trusted** in Codex (I checked its config), but Codex skips new hooks until someone approves them. In Codex, run **`/hooks`**, approve the ctrl-team-ssh hook, then send one test prompt. An entry marked 🟢 codex should appear in `.ai/log.md`. Every teammate who uses Codex has to approve it once.
+
+## How do the agents know about this setup?
+
+Both load an instruction file from the repo automatically when they start:
+
+```
+Claude ──auto-loads──▶ CLAUDE.md ──contains "@AGENTS.md"──┐
+                                                          ├──▶ AGENTS.md (same rules for both)
+Codex  ──auto-loads──▶ AGENTS.md ─────────────────────────┘
+```
+
+[AGENTS.md](AGENTS.md) tells them:
+- **Before a task:** read `.ai/now.md` and the last entries of `.ai/log.md`, and warn the user if someone is working in the same files.
+- **During:** don't touch others' work, commit only your own files.
+- **After:** end with a **Handoff** block, which the hook copies into the log.
+- **On "catchup":** read the log and sessions and give a briefing. Claude a…
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
+

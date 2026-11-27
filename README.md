@@ -10,7 +10,6 @@ Hackathon project — robotics. **Challenge: a mobile robot that lays paving sto
 | `docs/` | Notes, diagrams — **start with [docs/setup.md](docs/setup.md)** |
 | `tests/` | Tests |
 | `infra/` | Team setup: SSH accounts, AWS jump host, tunnel |
-| `bin/` | Team tools (`team-session`, `team-watch`) |
 | `.ai/` | Shared agent log, written by Claude/Codex hooks |
 | `data/` | Datasets, recordings, model weights — **local only, not tracked by git** |
 
