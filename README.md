@@ -8,6 +8,7 @@ Hackathon project — robotics. **Challenge: a mobile robot that lays paving sto
 |---|---|
 | `scripts/` | Helper / setup scripts |
 | `docs/` | Notes, diagrams — **start with [docs/setup.md](docs/setup.md)** |
+| `docs/ai/` | Docs written by agents (plans, notes, reports) — keeps `docs/` clean |
 | `tests/` | Tests |
 | `infra/` | Team setup: SSH accounts, AWS jump host, tunnel |
 | `.ai/` | Shared agent log, written by Claude/Codex hooks |

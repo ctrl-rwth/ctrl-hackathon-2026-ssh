@@ -23,6 +23,18 @@ Other agents may be editing files right now. Act accordingly.
 - Commit only your own changes: `git add <your files>`, never `git add -A` (others' work is in the same tree).
 - `git pull --rebase` before pushing.
 
+## Docs — keep `docs/` clean
+- **Your docs go in `docs/ai/` by default:** plans, analyses, research notes, reports, summaries,
+  explorations, anything written along the way. Name new files `YYYY-MM-DD-<topic>.md`.
+- **Update, don't duplicate:** if a file on the same topic exists (in `docs/ai/` or `docs/`), extend it.
+- **`docs/` itself is for docs that truly belong to the project:** the challenge brief, team setup,
+  architecture/design (how the system works), short decision records, and final deliverables
+  (pitch, one-pager, dataset description).
+- **Writing to `docs/` (outside `docs/ai/`) needs your user's OK first.** Ask before creating or
+  moving a file there, saying which file and why it belongs in `docs/`. Editing an existing `docs/`
+  file for your task is fine.
+- Don't create markdown files anywhere else (repo root, next to code) unless your user asks.
+
 ## When you finish a task
 End your final reply with a section exactly like this (it is copied into the team log):
 
@@ -43,6 +55,7 @@ search it rather than reading it whole), then give a short briefing: who is doin
 decisions, open problems, and anything that touches your user's current task.
 
 ## Layout
-`scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`) · `data/` local-only
+`scripts/` helper scripts · `tests/` · `docs/` (start with `docs/challenge.md`; agent-written docs in
+`docs/ai/`) · `data/` local-only
 big files · `infra/` team setup (SSH, tunnel) · `.ai/` shared agent log (written by hooks).
 Code structure is not decided yet — agree on new top-level folders with the team before creating them.

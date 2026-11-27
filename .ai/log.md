@@ -331,3 +331,117 @@ Codex  ──auto-loads──▶ AGENTS.md ────────────�
 - **On "catchup":** read the log and sessions and give a briefing. Claude a…
 **Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.jsonl`
 
+### 11-27 17:03 · nicolaslee · 🟣 claude · 2 min
+**Asked:** nah just agents md is enough. make the changes, remove the tmux stuff completely, and push to github
+**Files:** `.ai/hooks/agent_log.py`
+**Ran:** `git pull --rebase -q; git status --short; git log --oneline -3; grep -rn -i -E "tmux|team…`; `grep -n "copy_session(ai" .ai/hooks/agent_log.py; sed -i '' 's/dest = copy_session(ai, to…`; `python3 - <<'EOF' p='.ai/hooks/agent_log.py'; s=open(p).read() old=""" and copies the (re…`; `git rm -q -r bin && python3 - <<'EOF' def sub(p, old, new): s=open(p).read(); assert old…`; `python3 - <<'EOF' def sub(p, old, new): s=open(p).read(); assert old in s, (p, old[:50]);…`
+**Reply:** I've made the changes and pushed them to GitHub (commit `d17133d` on `main`).
+
+**Removed: all tmux parts.**
+- `bin/team-session` and `bin/team-watch` are deleted.
+- The Mac setup script no longer creates the tmux folder or adds `bin/` to people's paths.
+- The README, AGENTS.md and `docs/setup.md` no longer mention tmux. People connect, open the shared folder and run `claude` or `codex` normally.
+
+**Added: readable conversation files.**
+- After every finished turn, the hook now also writes `.ai/…
+**Handoff:**
+- Changed: removed `bin/` (tmux tools) and all tmux references in `infra/host/setup-host-mac.sh`, `docs/setup.md`, README, AGENTS.md. `.ai/hooks/agent_log.py` now writes a readable `.md` conversation next to the raw `.jsonl` and strips injected wrappers from prompts.
+- Decisions: the requirement is now "view after each turn finishes", so files on the shared laptop are enough, with no live view. Kept the raw `.jsonl` for agents.
+- Open: approve the Codex hooks in Settings → Hooks. The host and AWS setup still hasn't been run.
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
+### 11-27 17:04 · nicolaslee · 🟣 claude · 1 min
+**Asked:** why you keep saying handoff, this part of skill or hook?
+**Reply:**
+It comes from **AGENTS.md**, not from a skill or the hook itself. I wrote that rule into the repo earlier, and since `CLAUDE.md` loads AGENTS.md, I'm now following it too:
+
+> **When you finish a task:** end your final reply with a `### Handoff` section (Changed / Decisions / Dead ends / Open).
+
+The **hook** is the other half: when a turn ends, it looks for a `### Handoff` heading in the reply and copies that block into `.ai/log.md` in full. Without a Handoff, the log only keeps the first ~1,500 characters of the reply. So the Handoff gives teammates and their agents a short, consistent summary of what changed, what was decided, what didn't work and what's still open.
+
+That's why it appeared at the end of my last reply: that turn changed files, so it counted as finishing a task. For plain questions like this one, there's no Handoff.
+
+If it gets annoying in daily use, two easy changes are possible:
+- **Only for code changes:** require a Handoff only when files were changed or commits made, never for questions or explanations.
+- **Remove it completely:** the log then falls back to the cut-off reply, which is less useful for others.
+
+Want either of those, or keep it as is?
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
+### 11-27 17:06 · nicolaslee · 🟣 claude · 1 min
+**Asked:** what i am afraid is, over time, ai will generate shit ton of docs clogging the docs/. options
+**Reply:**
+Valid worry. AI agents love creating `PLAN.md`, `NOTES.md`, `SUMMARY.md` and `IMPLEMENTATION_REPORT.md` files. Here's what's already contained, and the options for the rest.
+
+## Already contained
+
+| Place | Why it won't pile up |
+|---|---|
+| `.ai/log.md` | Keeps only the last 50 entries; older ones move to `.ai/archive/` (one file per month) |
+| `.ai/sessions/`, `.ai/now.md` | Not in git at all |
+| Handoff blocks | Go into the log, not into new files |
+
+**The real risk is agents creating new markdown files** in `docs/`, the repo root or next to code, and committing them.
+
+## Options, from lightest to strictest
+
+| # | Option | What it does | Effort | Strength |
+|---|---|---|---|---|
+| 1 | **Rule in AGENTS.md** | "Don't create new docs unless your user asks. Update existing ones instead. Allowed: README, `docs/challenge.md`, `docs/setup.md`, short decision notes in `docs/decisions/`." | 5 min | Agents mostly follow it, but not always |
+| 2 | **A gitignored scratch folder** | `.ai/scratch/` for plans, notes, analyses and reports. Agents can write whatever they want there, and it never reaches git | 5 min | Gives agents a legitimate place to dump things, which reduces the urge to write in `docs/` |
+| 3 | **Git pre-commit check** | Blocks commits that **add** a new `.md` file outside the allowed list, with a message on how to override (`ALLOW_DOC=1 git commit …`) | 20 min | **Enforced** for every person and agent, whether Claude, Codex or a human |
+| 4 | **Agent write-blocking ho…
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
+### 11-27 17:07 · nicolaslee · 🟣 claude · 1 min
+**Asked:** are users in aws and on my mac for each teammates created?
+**Ran:** `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; git pull --rebase -q 2>&1 | tail -2; ls…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; cat infra/team.env; ls -la infra/team/ke…`; `ls /Users/Shared/ctrlteam/ctrl-team-ssh/infra/team/keys/ 2>&1; echo ---group; dscl . -rea…`; `ls /Users/Shared/ctrlteam/ctrl-team-ssh/infra/team/keys/ echo "--- ctrlteam group" dscl .…`; `cd /Users/nicolaslee/Desktop/repo/ctrl-team-ssh; cat infra/team/keys/README.md; git check…`
+**Reply:** No. Neither setup script has been run yet, and there are no teammate keys to set them up with.
+
+**Your Mac:** only your own account (`nicolaslee`) exists. There is no `ctrlteam` group, no `/Users/Shared/ctrlteam` shared folder, and no SSH config from the script.
+
+**AWS jump host:** the VM is reachable through `aws-robot-vpn`, but the `tunnel` and `jump` users don't exist and the script's SSH config isn't installed. AWS will never get one user per teammate: [infra/aws/setup-jump-host.sh](infra/a…
+**Handoff:**
+- Changed: nothing (read-only check).
+- Open: no teammate accounts exist on the Mac or the jump host; teammate `.pub` keys need to be collected before either setup script can run; this checkout has uncommitted changes, including an edit to `.ai/hooks/agent_log.py` that isn't mine, so it can't pull.
+**Session:** `.ai/sessions/claude-nicolaslee-3efb245d-04e1-4a2d-a24c-ecf8b7718772.md`
+
+### 11-27 17:09 · nicolaslee · 🟣 claude · 1 min
+**Asked:** lets just make docs/ai/... and write in agentsmd or claude md, that for most docs, ai should leave there only for docs that truly belongs in docs/, are put there. this makes sense? also,
+**Reply:**
+Yes, that makes sense, and it's simpler than my options. Agents get a legitimate place to write, `docs/` stays clean, and if `docs/ai/` gets messy you can review or delete it as a whole.
+
+A few tweaks I'd suggest:
+
+- **Define clearly what "truly belongs" in `docs/`**, so agents don't decide for themselves. For example:
+  - `docs/challenge.md`, `docs/setup.md`
+  - architecture and design (how the system works)
+  - decisions, kept short
+  - final deliverables: the pitch, one-pager and dataset description
+  - **Everything else goes to `docs/ai/`:** plans, analyses, research notes, reports, summaries, explorations.
+- **Naming in `docs/ai/`:** something like `YYYY-MM-DD-<topic>.md`, so files sort by date and you can see what's stale.
+- **Update, don't duplicate:** agents should extend an existing file on the same topic instead of creating a new one.
+- **Moving something up is a human decision:** if a `docs/ai/` file turns out to be important, a person moves it to `docs/`, not an agent.
+- **In git or not?** In git means teammates can see it and it's a record, but it still grows. Gitignored means zero clutter in the repo, but it only exists on the shared laptop, which is where everyone works anyway. I'd keep it **in git** so nothing important gets lost, and clean it up before submission.
+
+I'd put the rule in **AGENTS.md**, so Claude (through `CLAUDE.md`) and Codex both follow it.
+
+Your message ends with "also," and was cut off. What was the rest? Tell me, and I'll do both together.
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
+### 11-27 17:11 · nicolaslee · 🟣 claude · 1 min
+**Asked:** do all those, BUT agents CAN put on docs/ when it deems appropriate but has to promtp user first.
+**Files:** `AGENTS.md`, `docs/ai/README.md`
+**Ran:** `python3 - <<'EOF' p='README.md'; s=open(p).read() old="| 'docs/' | Notes, diagrams — **st…`
+**Reply:** I've set it up. Claude and Codex both follow the new rules, since they live in **AGENTS.md**.
+
+**New "Docs: keep `docs/` clean" section in [AGENTS.md](AGENTS.md):**
+- **By default, agent docs go in `docs/ai/`:** plans, analyses, research notes, reports, summaries, explorations. New files are named `YYYY-MM-DD-<topic>.md`.
+- **Update, don't duplicate:** if a file on the same topic exists, extend it.
+- **`docs/` itself is for docs that truly belong there:** the challenge brief, team setup, archit…
+**Handoff:**
+- Changed: AGENTS.md has a new "Docs" section (`docs/ai/` by default, user approval needed before creating or moving files into `docs/`) and an updated layout line. Added `docs/ai/README.md` and a README layout row.
+- Decisions: `docs/ai/` is kept in git (visible, nothing lost) and cleaned up before submission. Editing existing `docs/` files needs no approval; only creating or moving files does.
+- Open: commit and push are pending.
+**Session:** `.ai/sessions/claude-nicolaslee-1969f0f7-c4a6-46b6-9781-b67a1a57822d.md`
+
