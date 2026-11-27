@@ -4,7 +4,7 @@
 #   sudo infra/host/setup-host-mac.sh --dry-run   # show what would happen
 #   sudo infra/host/setup-host-mac.sh             # apply
 #
-# For every infra/team/keys/<name>.pub it:
+# For every '<name> <public key>' line in TEAM_KEYS (infra/team.env) it:
 #   - creates a macOS user <name> (random password, login is by SSH key only)
 #   - installs the key, adds the user to the team group (+ SSH access group if one exists)
 #   - sets up their shell: Homebrew PATH, umask 002, git safe.directory
@@ -25,9 +25,7 @@ if (( ! DRY )) && [[ $EUID -ne 0 ]]; then echo "Run with sudo." >&2; exit 1; fi
 OWNER="${SUDO_USER:-$(whoami)}"
 [[ "$OWNER" == "root" ]] && { echo "Run via sudo from your normal account." >&2; exit 1; }
 
-shopt -s nullglob
-keys=(infra/team/keys/*.pub)
-(( ${#keys[@]} )) || { echo "No keys in infra/team/keys/*.pub" >&2; exit 1; }
+load_team_keys || exit 1
 
 # --- team group --------------------------------------------------------------
 say "Team group: $TEAM_GROUP"
@@ -64,9 +62,10 @@ umask 002
   fi
 }
 
-for k in "${keys[@]}"; do
-  u="$(basename "$k" .pub)"
-  if [[ ! "$u" =~ ^[a-z][a-z0-9_-]{1,30}$ ]]; then echo "skip $k: bad user name '$u'" >&2; continue; fi
+keyfile="$(mktemp)"; trap 'rm -f "$keyfile"' EXIT
+for i in "${!TEAM_USERS[@]}"; do
+  u="${TEAM_USERS[$i]}"
+  printf '%s\n' "${TEAM_PUBKEYS[$i]}" > "$keyfile"
   say "User: $u"
   if ! id "$u" >/dev/null 2>&1; then
     run sysadminctl -addUser "$u" -fullName "$u (ctrl team)" -password "$(openssl rand -base64 24)" -home "/Users/$u"
@@ -75,7 +74,7 @@ for k in "${keys[@]}"; do
   run dseditgroup -o edit -a "$u" -t user "$TEAM_GROUP"
   (( ssh_group_exists )) && run dseditgroup -o edit -a "$u" -t user com.apple.access_ssh
   run install -d -m 700 -o "$u" "/Users/$u/.ssh"
-  run install -m 600 -o "$u" "$k" "/Users/$u/.ssh/authorized_keys"
+  run install -m 600 -o "$u" "$keyfile" "/Users/$u/.ssh/authorized_keys"
   (( DRY )) || setup_shell "$u"
   (( DRY )) && echo "  [dry-run] shell setup for $u (zprofile block, git safe.directory)"
 done

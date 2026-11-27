@@ -8,7 +8,7 @@
 # It creates two restricted users on the VM:
 #   tunnel  - only the host laptop's tunnel key; may ONLY listen on localhost:$TUNNEL_PORT
 #   jump    - teammates' keys; may ONLY connect to localhost:$TUNNEL_PORT (no shell)
-# Safe to re-run: authorized_keys are rebuilt from infra/team/keys/*.pub each time.
+# Safe to re-run: authorized_keys are rebuilt from TEAM_KEYS (infra/team.env) each time.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source infra/team.env
@@ -21,20 +21,12 @@ if [[ ! -f "$TUNNEL_PUB" ]]; then
   exit 1
 fi
 
-shopt -s nullglob
-keys=(infra/team/keys/*.pub)
-if (( ${#keys[@]} == 0 )); then
-  echo "No teammate keys in infra/team/keys/*.pub yet (see infra/team/keys/README.md)." >&2
-  exit 1
-fi
+load_team_keys || exit 1
 
 tunnel_auth="restrict,port-forwarding,permitlisten=\"localhost:${TUNNEL_PORT}\",permitopen=\"none\" $(cat "$TUNNEL_PUB")"
 jump_auth=""
-for k in "${keys[@]}"; do
-  while IFS= read -r line; do
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    jump_auth+="restrict,port-forwarding,permitopen=\"localhost:${TUNNEL_PORT}\" ${line}"$'\n'
-  done < "$k"
+for key in "${TEAM_PUBKEYS[@]}"; do
+  jump_auth+="restrict,port-forwarding,permitopen=\"localhost:${TUNNEL_PORT}\" ${key}"$'\n'
 done
 
 remote_script=$(cat <<'REMOTE'

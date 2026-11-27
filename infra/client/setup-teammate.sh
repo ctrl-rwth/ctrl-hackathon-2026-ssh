@@ -5,7 +5,7 @@
 #
 # - creates an SSH key for the team (~/.ssh/ctrlteam) if you don't have one
 # - adds "ctrl-jump" and "ctrl" entries to ~/.ssh/config
-# - prints your public key: send it to the host / add it as infra/team/keys/<username>.pub
+# - prints your public key: send it to the host (it goes in TEAM_KEYS in infra/team.env)
 # Afterwards (once the host has added you):  ssh ctrl
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -47,8 +47,8 @@ else
 fi
 
 echo
-echo "Your public key (save as infra/team/keys/$U.pub or send it to the host):"
+echo "Send this line to the host (it goes in TEAM_KEYS in infra/team.env):"
 echo
-cat "$KEY.pub"
+echo "$U $(cat "$KEY.pub")"
 echo
 echo "When the host confirms, connect with:  ssh ctrl"

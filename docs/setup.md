@@ -24,7 +24,7 @@ teammate laptop ──ssh──▶ AWS VM (16.171.22.108, "jump") ──reverse 
 git clone git@github.com:nicolaslee2000/ctrl-team-ssh.git && cd ctrl-team-ssh
 infra/client/setup-teammate.sh <username>      # lowercase, e.g. alice
 ```
-Send the printed public key to the host (or commit it as `infra/team/keys/<username>.pub`).
+Send the printed line (`<username> ssh-ed25519 …`) to the host.
 When the host says you're added:
 ```bash
 ssh ctrl
@@ -39,7 +39,7 @@ blocks from the script into `C:\Users\<you>\.ssh\config` by hand.
 
 Prerequisite: AWS VM reachable as `ssh aws-robot-vpn`.
 
-1. Put every teammate's key in `infra/team/keys/<username>.pub`.
+1. Paste every teammate's line into `TEAM_KEYS` in `infra/team.env` (one `<username> <public key>` per line).
 2. Create accounts, team group, shared folder, key-only SSH:
    ```bash
    sudo infra/host/setup-host-mac.sh --dry-run   # look first
@@ -57,7 +57,7 @@ Prerequisite: AWS VM reachable as `ssh aws-robot-vpn`.
    infra/host/tunnel.sh install
    infra/host/tunnel.sh status
    ```
-6. New teammate later? Add their `.pub`, re-run steps 2 and `infra/aws/setup-jump-host.sh`.
+6. New teammate later? Add their line to `TEAM_KEYS`, re-run step 2 and `infra/aws/setup-jump-host.sh`.
 
 During the event: keep the host **plugged in, lid open**, and run `caffeinate -dimsu` in a terminal.
 
