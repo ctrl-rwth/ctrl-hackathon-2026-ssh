@@ -51,3 +51,14 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# --- Team agent log (runtime, shared via the host filesystem) ---
+.ai/now.md
+.ai/.now.json
+.ai/sessions/
+.ai/.lock
+.ai/.hook-errors.log
+.ai/*.tmp-*
+
+# --- Personal agent settings ---
+.claude/settings.local.json
