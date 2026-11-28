@@ -1,5 +1,8 @@
 # Robot testing plan — all five phases
 
+**Fresh-session procedure.** Leave the A3 checkerboard fixed at the already-paved lower-left plan corner throughout the session. Recalibrate the mounted wrist using it, then give Run2 the resulting calibration. The automatic preview locates the bed from that sheet, captures two oblique wrist views for the surface model, then captures the pile overview and candidate close-ups. The operator reviews the paths. Score bed location, brick location and physical grip separately. [Commands and board orientation](run2.md#start-each-fresh-robot-session)
+
+
 Use this field card during the 30-minute arm slot. Use the ABB wrist camera (O3R222) for survey, pickup and inspection images. Before starting, mark one reference paver corner, one pile stone and one open slot. Agree on tolerances for center position, angle, height and joint width. The runbook contains the setup and recorder commands. [Run2 field runbook](run2.md#timed-arm-slot--30-minute-field-card)
 
 ## Goals, procedure and acceptance for all five phases

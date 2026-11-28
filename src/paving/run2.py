@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import tempfile
@@ -43,6 +44,26 @@ def stable_capture(robot, settings, handeye, name, directory):
 
 
 def load_recording(path, handeye, wrist_only=False):
+    if path.is_dir():
+        meta = json.loads((path/'meta.json').read_text())
+        moved = meta.get('moved_during_shot_mm')
+        if meta.get('camera_error') or moved is None or not 0 <= moved <= 1:
+            raise ValueError(f'failed or moving capture: {path}')
+        calibration = Path(handeye).read_bytes()
+        recorded = (meta.get('handeye') or {}).get('sha1')
+        if recorded and hashlib.sha1(calibration).hexdigest()[:12] != recorded:
+            raise ValueError(f'capture needs the original hand-eye calibration: {path}')
+        pose = meta['robot_before']['pose']
+        after = meta['robot_after']['pose']
+        qa, qb = np.asarray(pose['q'], dtype=float), np.asarray(after['q'], dtype=float)
+        if any(q.shape != (4,) or not np.isfinite(q).all() or np.linalg.norm(q) < 1e-8 for q in (qa, qb)):
+            raise ValueError(f'invalid wrist orientation: {path}')
+        if abs(qa @ qb) / (np.linalg.norm(qa)*np.linalg.norm(qb)) < math.cos(math.radians(0.5)):
+            raise ValueError(f'wrist rotated during capture: {path}')
+        image = cv2.imread(str(path/'port0_O3R222_rgb.jpg'))
+        points = stack.colour_points(np.load(path/'port2_O3R222_xyz.npy'), np.load(path/'port2_O3R222_distance.npy'))
+        return stack.make_scan(image, points, [pose[k] for k in ('x','y','z')], pose['q'],
+                               json.loads(calibration), path.name)
     sidecar = path.with_suffix('.camera.json')
     if not sidecar.exists():
         return stack.load_scan(path, handeye)
@@ -85,6 +106,54 @@ def reviewed_move(robot, target, box, purpose):
     robot.move(target, speed=30, linear=True)
 
 
+def aimed_wrist_pose(camera, focus, reference, handeye):
+    """Place the calibrated optical centre at camera, aiming its +Z axis at focus."""
+    extrinsic = handeye['T_tool0_cam']
+    rc = np.asarray(extrinsic['R'])
+    forward = focus - camera
+    forward = forward / np.linalg.norm(forward)
+    # Keep the wrist roll close to the taught observation orientation.
+    right = (stack.quat_to_R(reference.q) @ rc)[:, 0]
+    right = right - forward * (right @ forward)
+    if np.linalg.norm(right) < .01:
+        raise ValueError('degenerate wrist orientation for observation')
+    right /= np.linalg.norm(right)
+    camera_rotation = np.column_stack([right, np.cross(forward, right), forward])
+    tool_rotation = camera_rotation @ rc.T
+    rv = cv2.Rodrigues(tool_rotation)[0].ravel()
+    angle = np.linalg.norm(rv)
+    q = (1., 0., 0., 0.) if angle < 1e-8 else (math.cos(angle/2), *(rv * (math.sin(angle/2)/angle)))
+    tool = camera - tool_rotation @ (1000 * np.asarray(extrinsic['t_m']))
+    return Pose(*map(float, tool), tuple(q), reference.conf)
+
+
+def bed_survey_poses(planner, handeye, here):
+    """Two overlapping, oblique wrist views of the laying front at this parking position."""
+    frame = planner.frame
+    if frame is None:
+        raise ValueError('a bed marker observation is required before the bed survey')
+    stones = planner.layout['stones']
+    # Use the edge of the existing paving as a survey target. No occupancy is
+    # inferred from the drawing. Only camera observations qualify a slot.
+    frontier = [s for s in stones if not s.get('already_laid') and s.get('ellipse_status') == 'lay']
+    frontier.sort(key=lambda s: s['laying_order'])
+    for stone in frontier:
+        focus = frame.to_base([stone['x_mm'], stone['y_mm'], 0.])
+        poses = []
+        directions = []
+        for sign_x, sign_y in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            camera = focus + frame.axes @ np.array([sign_x*300, sign_y*300, 650])
+            target = aimed_wrist_pose(camera, focus, here, handeye)
+            if all(planner.box[k][0] <= getattr(target, k) <= planner.box[k][1] for k in ('x', 'y', 'z')):
+                poses.append(target)
+                directions.append(camera-focus)
+        if len(poses) >= 2:
+            a, b = min(((i, j) for i in range(len(poses)) for j in range(i)),
+                       key=lambda ij: directions[ij[0]] @ directions[ij[1]])
+            return poses[a], poses[b]
+    raise ValueError('no pair of bed survey viewpoints within the current workspace')
+
+
 def acquire_live(view, planner, context, directory, index):
     role, source = view
     robot, poses, handeye, wide = context
@@ -92,20 +161,36 @@ def acquire_live(view, planner, context, directory, index):
     if source == 'wide':
         return wide_capture(wide, name, directory)
     if source != 'current':
-        if source == 'candidate':
+        if source in ('survey-a', 'survey-b'):
+            if not planner.survey_poses:
+                planner.survey_poses = bed_survey_poses(planner, handeye, robot.pose())
+            target = planner.survey_poses[0 if source == 'survey-a' else 1]
+        elif source == 'candidate':
             if not planner.candidates:
                 raise ValueError('close view requested before finding a pile candidate')
-            candidate = planner.candidates[0]
-            he_offset = np.asarray(handeye['T_tool0_cam']['t_m']) * 1000
-            target = stack.close_look_pose(candidate, planner.reference, planner.settings, he_offset)
-            # Height relative to the observed pile, including when its elevation changes.
-            target.z = candidate['search_z'] + planner.settings['close_tool_z_above_top']
+            if planner.detector is not None:
+                candidate = next(c for c in planner.candidates if c['id'] not in planner.attempted_close)
+                planner.attempted_close.add(candidate['id'])
+                focus = np.array([candidate['x'], candidate['y'], candidate['search_z']])
+                camera = focus + [0, 0, planner.settings['close_tool_z_above_top']]
+                target = aimed_wrist_pose(camera, focus, planner.reference, handeye)
+            else:
+                candidate = planner.candidates[0]
+                he_offset = np.asarray(handeye['T_tool0_cam']['t_m']) * 1000
+                target = stack.close_look_pose(candidate, planner.reference, planner.settings, he_offset)
+                target.z = candidate['search_z'] + planner.settings['close_tool_z_above_top']
         else:
             if source not in poses:
                 raise ValueError(f'unknown observation pose: {source}')
             target = run.load_pose(poses, source)
         reviewed_move(robot, target, planner.box, f'{role} observation')
-    return stable_capture(robot, planner.settings, handeye, name, directory)
+    scan = stable_capture(robot, planner.settings, handeye, name, directory)
+    if source != 'current':
+        xyz = [target.x, target.y, target.z]
+        alignment = abs(np.dot(target.q, scan.q)) / (np.linalg.norm(target.q) * np.linalg.norm(scan.q))
+        if math.dist(scan.tool, xyz) > 2 or alignment < math.cos(math.radians(.5)):
+            raise ValueError(f'{role} view did not reach its requested pose')
+    return scan
 
 
 def joint_profile(scan, frame, center, normal, tangent, z):
@@ -248,7 +333,13 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
     retry = None
     for index in range(limit):
         repeated = retry is not None
-        view = retry or planner.next_view(remaining)
+        pending_survey = next((v for v in remaining if v[1] in ('survey-a', 'survey-b')), None)
+        if pending_survey and planner.frame is None:
+            # Do not leave the bed to hunt piles if we failed to locate the marker.
+            choices = [v for v in remaining if v[0] in ('bed', 'overview') and v[1] not in ('survey-a', 'survey-b')]
+        else:
+            choices = remaining
+        view = retry or (pending_survey if planner.frame is not None and pending_survey else planner.next_view(choices))
         retry = None
         if view is None:
             break
@@ -267,6 +358,9 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
                  'marker_fit_px': frame.reprojection_px if frame else None,
                  'bed_board_type': frame.board_type if frame else None,
                  'empty_orders': [s['laying_order'] for s, _ in planner.slots],
+                 'close_candidates_visited': sorted(planner.attempted_close),
+                 'bed_slots_observed': {str(k): state for k, (state, _) in planner.bed_evidence.items()},
+                 'pile_models': planner.modeled if view[0] == 'close' else [],
                  'pile_candidates': len(planner.candidates), 'rejections': list(planner.reasons),
                  'overlay': overlay(scan, planner, directory, index)}
         if view[0] == 'close' and planner.pickup is not None:
@@ -276,12 +370,16 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
                 'top_z_mm': float(stone.top_z),
                 'long_axis_deg_from_x_mod_180': float((stone.angle + (90 if stone.long_y else 0)) % 180),
             }
+        if view[0] in ('overview', 'bed') and planner.bed_depth_views:
+            report['bed_model'] = planner.save_bed_model(directory)
         report['views'].append(event)
         save()
-        if planner.target:
+        if planner.target and not any(v[1] in ('survey-a', 'survey-b') for v in remaining):
             break
         # One extra stationary frame for a transient obstruction. It consumes a view.
-        if stationary_retry and not repeated and planner.missing() == before:
+        anchor_found = view[0] == 'bed' and planner.frame is not None and pending_survey is not None
+        if (stationary_retry and not repeated and not anchor_found
+                and view[1] not in ('survey-a', 'survey-b', 'candidate') and planner.missing() == before):
             retry = (view[0], 'wide' if view[1] == 'wide' else 'current')
     report['missing'] = planner.missing()
     if planner.target:
@@ -295,10 +393,16 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
 
 def command(argv=None, planning_only=False):
     parser = argparse.ArgumentParser(prog='plan2' if planning_only else 'run2', description=__doc__)
-    parser.add_argument('--view', type=view_spec, action='append', required=True,
+    parser.add_argument('--view', type=view_spec, action='append',
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
     parser.add_argument('--marker-xy', type=float, nargs=2, required=True, metavar=('X', 'Y'),
                         help='plan X Y in mm of the bottom-left of the A3 checkerboard or four-tag pattern')
+    parser.add_argument('--pile-model', choices=('paired', 'geometry'),
+                        help='two-view learned wrist model or legacy geometry (automatic flow uses paired; explicit views default to geometry)')
+    parser.add_argument('--slot-policy', choices=('easy', 'open'),
+                        help='easy requires two adjacent observed free sides and prefers three')
+    parser.add_argument('--pile-view', default='stack_view_high',
+                        help='rough taught pile overview for automatic live discovery at this parking')
     parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
     parser.add_argument('--plan', type=Path, default=REPO / 'vlad' / 'paving_plan.json')
     parser.add_argument('--positions', type=Path, default=POSITIONS)
@@ -317,6 +421,18 @@ def command(argv=None, planning_only=False):
         parser.add_argument('--yaw-tolerance-deg', type=float, default=1.0, help='planar angle error limit')
     a = parser.parse_args(argv)
     live, execute = getattr(a, 'live', False), getattr(a, 'execute', False)
+    automatic = not a.view
+    if automatic:
+        if not live:
+            parser.error('replay requires --view ROLE=SCAN')
+        if a.max_views < 5:
+            parser.error('automatic discovery needs at least five available views')
+        a.view = [('bed', 'current'), ('bed', 'survey-a'), ('bed', 'survey-b'),
+                  ('pile', a.pile_view)] + [('close', 'candidate')] * (a.max_views - 4)
+    method = a.pile_model or ('paired' if automatic else 'geometry')
+    policy = a.slot_policy or ('easy' if automatic else 'open')
+    if method == 'paired' and any(source == 'wide' for _, source in a.view):
+        parser.error('paired discovery uses wrist views only')
     if not all(map(math.isfinite, [*a.marker_xy, a.joint_mm])) or a.joint_mm < 0 or a.max_views < 1:
         parser.error('supply finite marker coordinates, a nonnegative joint and a positive view limit')
     if execute and (not live or not a.inspection_view):
@@ -339,7 +455,7 @@ def command(argv=None, planning_only=False):
     a.output.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='live-' if live else 'replay-', dir=a.output))
     print(f'Run directory: {directory}')
-    report = {'mode': 'live' if live else 'replay', 'result': 'starting', 'views': []}
+    report = {'mode': 'live' if live else 'replay', 'result': 'starting', 'pile_model': method, 'automatic_views': automatic, 'slot_policy': policy, 'views': []}
     def save():
         tmp = directory / 'report.tmp'
         tmp.write_text(json.dumps(report, indent=2, allow_nan=False))
@@ -352,6 +468,13 @@ def command(argv=None, planning_only=False):
         he = json.loads(handeye_path.read_text())
         if settings['ref_pose'] not in poses:
             raise ValueError(f"missing reference tool orientation {settings['ref_pose']} in {a.positions}")
+        detector = None
+        if method == 'paired' and any(role in ('pile', 'close', 'overview') for role, _ in a.view):
+            # Fail before moving the arm if the analysis runtime is unavailable.
+            from .pile_runtime import open_detector
+            detector = open_detector(directory)
+        if automatic and a.pile_view not in poses:
+            raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
         if live:
             robot = connect(sim=False)
@@ -359,7 +482,7 @@ def command(argv=None, planning_only=False):
             if not box:
                 raise ValueError('live workspace unavailable')
         planner = plan2.Planner(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
-                                settings, a.joint_mm, box)
+                                settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy)
         observations = []
 
         def acquire(view, index):
@@ -368,7 +491,7 @@ def command(argv=None, planning_only=False):
                 if execute and view[0] in ('overview', 'bed') and view[1] != 'wide':
                     observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
                 return scan
-            return load_recording(Path(view[1]), handeye_path, wrist_only=view[0] == 'close')
+            return load_recording(Path(view[1]), handeye_path, wrist_only=method == 'paired' or view[0] == 'close')
         discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live)
         if not planner.target:
             print(f"Insufficient evidence: {', '.join(report['missing'])}.")
@@ -433,7 +556,7 @@ def command(argv=None, planning_only=False):
     except KeyboardInterrupt:
         report['result'] = 'interrupted'
         return 130
-    except (OSError, ValueError, KeyError, RuntimeError, EOFError, cv2.error) as exc:
+    except (ImportError, OSError, ValueError, KeyError, RuntimeError, EOFError, cv2.error) as exc:
         report.update(result='stopped', error=str(exc))
         print(f'Stopped: {exc}')
         return 2

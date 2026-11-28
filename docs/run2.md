@@ -2,7 +2,39 @@
 
 **28 November 2026.** Use this runbook to test the [camera-guided paving plan](plan2.md). The recorded-scan commands below work in the shared checkout today. The shared launcher now exposes `plan2` for recorded views and `run2` for replay, supervised live camera discovery and one optional placement. The physical procedure below still needs commissioning on the robot.
 
+### Start each fresh robot session
+
+1. Park the Husky and leave it parked. Use the **already-paved inside corner** identified as the plan origin. Fix the landscape A3 ChArUco sheet flat on the laid brick tops, with its caption below the pattern. Align its right and up directions with plan X and Y. Place the **bottom-left corner of the printed checkerboard** at the origin for `--marker-xy 0 0`. If the white paper margin prevents that placement, measure the actual X/Y offset and use it instead. Keep this sheet fixed for calibration and the entire survey.
+2. **Recalibrate the wrist every session** with that same A3. Start with the empty wrist seeing the entire checkerboard from about 0.45 m. In the camera environment, run the existing hand-eye check, collection and solve commands below. Collection takes the photos and records the arm poses automatically. It moves the robot and attempts to return to the starting view. Check the return-to-pose corner repeatability and the solver output before using this session’s file. The November reference run had 0.2–0.6 px return error, 0.43 px median corner reprojection error and 2.1 mm board-position scatter. The wrist must move between exposures. If the sheet slips, the base moves, or the camera shifts on its mount, restart collection.
+3. **Start automatic Run2 preview** from a wrist view of the sheet. Run2 uses the fresh calibration to locate the bed, plans two oblique wrist views of the same work area, moves and captures each, and saves measured bed heights and slot states. The marker can leave view after the first bed fix. A reported unknown cell still needs observation. Two additional angles improve coverage of the local laying front; they cannot guarantee coverage of the entire bed.
+4. Give Run2 one rough **pile viewing pose** appropriate to this parking. It takes the overview, proposes exposed bricks, aims the wrist at a candidate and captures close RGB-D. On an unsuccessful close look it can try a different candidate within the view budget. The program chooses the coordinates and takes the photos. The operator reviews each observation path using the existing move prompt.
+5. Read `report.json` and `bed-model.npz` in the run folder. The bed grid stores median height relative to finished paver level and sample count per 10 mm cell (row = Y, column = X). In the report, `pile_models` records a matched brick even when grip checks reject it. A preview target requires a usable grip, an observed empty slot beside laid paving, and workspace checks. For automatic discovery, the easy-slot policy prefers three observed free sides, then two adjacent free sides. Unknown sides do not count as free.
+
+**On the shared Mac with OrbStack**, run these from the checkout root **inside paving-vm**. Select the correct joint margin for the job (3 mm is shown). The VM owns the ABB connection and wrist camera. The two exported variables use the existing Mac model environment for image inference through OrbStack. On a computer with the camera driver and both models installed together, omit those variables.
+
+```sh
+export PAVING_MAC_PYTHON="$PWD/vlad/.venv/bin/python"
+export PAVING_MAC_HF_CACHE=/Users/vlad/.cache/huggingface/hub
+py=/opt/paving/venv/bin/python
+session_dir=$(mktemp -d "$PWD/data/runs/fresh-session.XXXXXX")
+"$py" johan/paving/scripts/handeye.py check
+"$py" johan/paving/scripts/handeye.py collect
+```
+
+Pass the **collection directory printed by that command** to the solver. The solver writes Johan’s calibration file. After checking the solve, keep a copy with this session and pass that exact copy to Run2:
+
+```sh
+"$py" johan/paving/scripts/handeye.py solve --run PATH_PRINTED_BY_COLLECT
+cp johan/paving/calibration/handeye.json "$session_dir/handeye.json"
+"$py" scripts/paving.py run2 --live --marker-xy 0 0 --joint-mm 3 \
+  --handeye "$session_dir/handeye.json" --pile-view stack_view_high --output "$session_dir"
+```
+
+This command ends at a preview. Score one bed corner and one pile brick independently before the first physical pickup. For an earlier capture, use its original calibration and pass its wrist capture directories as `--view pile=PATH --view close=PATH --pile-model paired`. Explicit lists of views retain the previous geometry reader unless `--pile-model paired` is selected.
+
 ### Timed arm slot — 30-minute field card
+
+When using the generated field card, copy this session’s solved calibration to the card’s prepared folder as `handeye.json` and use the same VM environment variables.
 
 **Goal:** film one identifiable stone going from an observed pile position to a planned slot, then measure the placement. Keep the Husky parked for the first cycle. Put the operator on the robot terminal, a second person on the recorder and gauges, and a third on continuous video if available.
 
@@ -28,7 +60,7 @@ Follow the [five-phase testing plan](testing.md) for the timeboxes, measurements
 
 **Before giving the arm back:** run `python3 nick/robot_slot.py status data/runs/arm-slot-01`, note the video filename, and confirm the files open. The session folder contains the stage record, preview/cycle reports, raw scans and overlays for the runs that were executed. To resume an interrupted recorder, repeat `start` on the same folder. Transfer the evidence folder and video from the robot laptop to the shared checkout before leaving.
 
-**Review after the slot.** Keep Run2’s marker-based bed pose and geometry pickup as the live baseline. Vlad’s bed mapper and learned pickup run independently. Both can be scored from the wrist evidence while someone else uses the arm. On the shared Mac, run `export HF_HUB_CACHE=/Users/vlad/.cache/huggingface/hub` in the analysis terminal to use the existing detector weights. The card’s map and comparison commands use the local cache offline.
+**Review after the slot.** Automatic Run2 uses the marker-anchored bed survey and paired wrist pickup model. The geometry-only and standalone learned readers remain available for comparison. Both can be scored from the wrist evidence while someone else uses the arm. On the shared Mac, run `export HF_HUB_CACHE=/Users/vlad/.cache/huggingface/hub` in the analysis terminal to use the existing detector weights. The card’s map and comparison commands use the local cache offline.
 
 1. Run the bed-map command on the card. Inspect each `plan_on_*.jpg` and the top view. Check the projected inner border, laid paver corners across the bed and the actual manhole. Compare a projected reference corner in base mm with the independently measured corner and the Run2 marker estimate. Record the error against the agreed tolerance and the sides supported in `bed_in_base.json`. If only one corner is visible or a wheel is labeled as the manhole, record an inconclusive map. The fitted plane supplies paver-top height. Tool release height and obstacle clearance require separate checks.
 2. Run `compare-pick` from the card using two files from **one** preview directory, the numbered `*_pile.npz` and its corresponding `*_close.npz`. Keep each matching PNG alongside it. The helper runs geometry and Vlad’s detector on identical inputs, saves separate logs under `pick-comparison-*/`, and retains available overlays and rejection reasons. Compare the candidate identity, center, angle, cup footprint and refusal reason with the marked stone. If the close image misses one reader’s candidate, mark that comparison inconclusive.
@@ -56,11 +88,13 @@ For live discovery, use `run2 --live` with view sources such as `--view overview
 
 To use the fixed head, pass `--view overview=wide --wide-calibration FILE.json`. The file supplies that head’s RGB and depth ports (`port_2d`, `port_3d`), `camera_ip`, fisheye intrinsics (`lens_fisheye.K`, `lens_fisheye.D`), camera-to-base rotation and translation (`T_base_cam.R`, `T_base_cam.t_m` in metres), and `rgb_lens_info`, the path to that head’s RGB extrinsic calibration. The wrist-only route uses the existing wrist calibration.
 
-After the two-setup preview passes, `run2 --live --execute --inspection-view auto` reuses a wrist discovery capture that confirms the target is empty and covers the slot and surrounding reference features. Use `--inspection-view NAME` to select a different wrist pose. The program records a pre-placement view there if it has no suitable discovery capture from that pose. After the supervised placement it returns to the recorded wrist pose, captures once, and compares the detected outline with the planned outline in bed coordinates. The operator reviews the return path as for other wrist movements.
+After the preview passes, add `--execute` to the live command that already uses `--handeye "$session_dir/handeye.json"`. Automatic inspection aims the camera down over the slot from **400 mm above the expected brick top**, measured from the camera optical center. It captures the empty bedding there and returns to that pose after each release. Run2 goes directly from its normal release retreat to the operator-reviewed inspection view. Use `--inspection-height-mm` to test a different automatic height or `--inspection-view NAME` to use a taught view.
 
-The report includes `inspection.outline_verification`, center and angle offsets when measurable, and `placement_comparison.png` when the views can be aligned. Set `--position-tolerance-mm` and `--yaw-tolerance-deg` to the agreed limits. Defaults are 2 mm and 1°. An ambiguous comparison is inconclusive. The same post-placement capture also provides surface heights and apparent dark joint widths near both ends where the edges can be resolved. Compare those estimates with a physical gauge.
+At 400 mm, the O3R222's 60° × 45° depth field covers about **462 × 331 mm** on a plane square to the camera. Use 400 mm as the first test height. Check whole-slot coverage and cup occlusion on the current mount. The program fits a rectangular top and a height plane to the points that rose above the empty-slot depth. The default limits are 2 mm for the XY center, 1° for yaw, and 5 mm for the worst top-corner height error. Set `--position-tolerance-mm`, `--yaw-tolerance-deg` and `--height-tolerance-mm` to the agreed limits. Measure joint width with a physical gauge. [ifm depth specifications](https://ifm3d.com/latest/PLC/setup_guide.html#o3r-hardware-requirements)
 
-Replay the paired inspection by adding `--before-inspection-scan BEFORE.npz --inspection-scan AFTER.npz` to a Run 2 replay that can select the same target. The captures must show the slot before and after placement from the same wrist view. A post-only `--inspection-scan` still reports heights and visible joints for older recordings. With a paired inspection, an inconclusive or out-of-tolerance outline produces exit code 2. The existing visible-joint requirement also applies.
+Run2 logs each measurement and motion under `placement_attempts` in `report.json`. If the measurement is out of tolerance and the correction has clearance, Run2 proposes a grip at the measured brick pose, returns the brick to the slot and reinspects it. The operator confirms each move and grip. There are up to three corrections after the first placement. An inconclusive scan, unsafe correction or failed grip stops the cycle.
+
+For offline inspection, add `--before-inspection-scan BEFORE.npz --inspection-scan AFTER.npz` to `plan2` or a Run2 replay that selects the same target. Use the same wrist view and calibration for both captures. A post-only scan reports the local surface height and an inconclusive placement verdict. The replay returns exit code 2 for an inconclusive or out-of-tolerance placement.
 
 ### 1. Replay the stack reader now
 
@@ -188,7 +222,7 @@ Proceed to one cycle when both setups identify the intended targets, fit the mea
 
 1. With the Husky parked, refresh the slot and pickup observations. Have the on-site operator review both targets, the open approach and the carry path.
 2. Pick one stone and confirm it is held after the check lift. On a failed grip, use the runner’s failed-grip handling and end the attempt.
-3. Set the stone straight down at the verified seated height, release and withdraw. Return to the recorded pre-placement wrist view and capture the placed stone and its neighbors together. Compare the outline overlay, then measure both ends of the joint and the height step physically and compare them with the camera estimates.
+3. Set the stone straight down at the verified seated height, release and withdraw. Return to the close empty-slot wrist view for the after-depth capture. Check the reported center, yaw and top height against independent measurements. Measure both ends of the joint with a gauge.
 4. Record the plan order, setup, grip result, placement measurements and image paths. Mark the outcome **verified**, **out of tolerance** or **inconclusive**. Keep a completed motion with missing inspection evidence in the last category.
 
 For the repeatability demonstration, repeat the verified cycle from the second parking position with fresh observations. Keep captures and run logs in a new run directory under `data/`. Record operator interventions and any taught coordinates used so the team can tell which steps actually worked without reteaching.

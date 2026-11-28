@@ -2,6 +2,10 @@
 
 **Proposed demo, 28 November 2026.** Park the Husky within view and reach of the bed and pile. Use cameras to find one exposed paver and one empty slot in Vlad’s layout, then pick, place and inspect that stone. The demonstration succeeds when the team can move the pile, repark the Husky and repeat without teaching new pickup or placement coordinates. See the [field runbook](run2.md) for the test sequence.
 
+### Fresh-session flow
+
+Use the same A3 sheet for wrist calibration and bed location. At each session, fix its active lower-left corner at the bed’s paved plan origin, align its axes and leave it in place; measure the offset if it sits farther in. Recalibrate the mounted wrist first. Automatic Run2 then takes one marker view and two overlapping oblique views, builds the observed bed-height grid, and uses depth to distinguish filled, empty and unresolved slots. It captures a pile overview from a rough viewing pose and generates candidate close views automatically. A matched brick carries its own measured centre, top height, orientation and grip verdict into the planner. The previous standalone replay result for brick #9 is now reproducible through Run2. [Session procedure](run2.md#start-each-fresh-robot-session)
+
 ### What stays known and what we measure again
 
 | Reference | How we obtain it | When it changes |
@@ -24,7 +28,7 @@ Before choosing a slot or pickup, run the discovery phase below once per parking
 2. **Choose the destination.** Select an observed empty, reachable rectangular slot beside a laid stone. Observe the local bedding height and neighboring edges. Compare the opening with the stone body and required joints. If the opening is too small, skip the slot. Use a close view to resolve uncertain occupancy.
 3. **Choose the pickup.** Use an overview to find the current pile. From a closer wrist view, measure an exposed stone’s center, long-axis angle and top height. Check that the entire cup and camera housing can approach. Convert that measurement to a tool pose using the verified cup geometry and contact offset.
 4. **Execute one cycle.** Check both poses, carry height and the observed path before pickup. Use the existing runner’s grip confirmation, carry and straight-down release. Derive the release height from local bedding and held-stone geometry. Compare predicted pickup and seating heights with independent references before using them on hardware.
-5. **Inspect the result.** After release, return to the wrist pose recorded before placement. Reuse the slot-selection capture if it resolves the whole slot and nearby reference features. Align the images, compare the new stone outline with the precomputed target, and record the apparent joint at both ends and the top-height difference from the same post-placement capture. For the first demo, report a poor or uncertain result for operator review. A failed grip or uncertain seating ends that attempt.
+5. **Inspect the result.** Record empty-slot depth from the close wrist pose before placement. Use the session's fresh hand-eye calibration to return to the same pose after release. Fit the new raised surface in bed coordinates and compare its center, yaw and top plane with the target. Regrip at the measured pose and reseat at the target for up to three supervised corrections when the measurement and clearance support it. [Inspection setup and limits](run2.md#run-the-camera-guided-planner)
 
 ### Step 2 after parking — active camera discovery
 
@@ -63,7 +67,7 @@ Output: `bed_in_base.json` (`x0`, `y0`, `yaw_deg`, `paver_top_z`, `T_base_bed`),
 | Pile discovery and pickup | The [stack reader](../src/paving/stack.py) and [pickup prototype](../vlad/block_detection/pick_pipeline.py) use far and close scans. The existing approach starts above a taught pile location and uses a taught height reference. | Replace the fixed stack view with a target from the overview. Output one predicted tool pose from measured geometry, or a reason to skip. |
 | Integration and verification | The [shared runner](../src/paving/run.py) accepts a pickup provider and records execution. A prior trial found a roughly 19 mm end joint and later attempted corrections with an empty gripper. [Trial findings](ai/2026-11-28-paving-final-day-improvements.md) | First replay, then preview two physical setups, then demonstrate one supervised cycle and compare the post-placement image with physical measurements. |
 
-The first build is a parked, one-stone demonstration. Base navigation between work areas and automatic correction of a misplaced stone are later extensions. The implementation can reuse the existing motion runner once the perception outputs have been verified.
+The first build is a parked, one-stone demonstration. Depth-guided correction uses the existing motion runner and requires operator review. Base navigation between work areas belongs to a later build.
 
 ### Placement policy for multiple stones
 
@@ -72,8 +76,8 @@ Advance from the verified laying front through a connected patch. Before committ
 | Feature to add | Required behavior |
 |---|---|
 | Fit check before placement | Compare the measured opening with the held stone’s projected footprint, target joints and measurement uncertainty. Check approach and withdrawal clearance for the tool and camera housing. Preview the neighboring slots that may close after this placement. Defer a slot if no feasible placement remains. |
-| Matched-view inspection | Keep the pre-placement wrist image and planned outline for each stone. Return to that wrist pose after release and compare the observed outline with the planned one. Request another capture or operator review when the images cannot be aligned or the outline is ambiguous. Confirm both sides before attempting a narrow closure. |
+| Matched depth inspection | Keep the empty-slot depth scan and return to its close wrist pose after release. Fit the raised brick top in millimetres and record an inconclusive result when the brick is partly hidden or its footprint cannot be isolated. |
 | As-built state for replanning | Store the observed footprint and confidence separately from inspection status. An out-of-tolerance stone still occupies space. Record why a slot was deferred and when new evidence warrants revisiting it. Update the next placement against the observed front. |
-| One supervised replacement | Enable after the offline inspection checks and the one-stone cycle pass. For a confirmed error, remeasure the stone to pick and the corrected opening, check safe access, confirm the grip after lifting, then set it down vertically and inspect again. If the result stays out of tolerance or evidence is uncertain, mark it for operator review and continue only through unaffected slots with a clear path. |
+| Supervised replacement | For a confirmed placement error, remeasure the brick, verify access and confirm the grip after lifting. Lower it vertically into the intended slot and inspect again. Stop for operator review when the measurement is inconclusive, motion is withheld or all three corrections are used. |
 
 The [placement-policy rehearsal](run2.md#placement-policy-checks-before-hardware) compares staged placement and easy-slot-first placement at the same injected errors. Validate the matched-view inspection on a small herringbone patch against physical measurements and time the return and capture.

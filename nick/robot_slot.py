@@ -82,18 +82,18 @@ def command_card(folder, s):
     # Freeze site paths and interpreter selected on the robot-connected laptop.
     base = ['env', 'PAVING_DATA_DIR=' + s['data'], 'PAVING_POSITIONS=' + s['positions'],
             s['python'], str(ROOT / 'scripts/paving.py')]
-    options = ['run2', '--live', '--marker-xy', *map(str, s['marker_xy']), '--joint-mm', str(s['joint'][0]),
+    options = ['run2', '--live', '--handeye', str(folder/'handeye.json'), '--marker-xy', *map(str, s['marker_xy']), '--joint-mm', str(s['joint'][0]),
                '--position-tolerance-mm', str(s['center']), '--yaw-tolerance-deg', str(s['angle'])]
     pile_views = ['--view', 'pile=' + s['pile_view'], '--view', 'close=candidate']
-    preview = options + ['--view', 'overview=current', '--view', 'bed=' + s['bed_view'],
-                         *pile_views, '--max-views', '8']
+    preview = options + ['--pile-view', s['pile_view'], '--max-views', '8']
+    options += ['--pile-model', 'paired']
     lines = [
         ('Read controller state', ['status']),
-        ('Bed evidence: operator positions the empty wrist, waits for it to settle, then presses Enter. q finishes.',
+        ('Optional extra bed evidence: operator positions the empty wrist, waits for it to settle, then presses Enter. q finishes.',
          ['capture', '-i', '--camera', 'wrist', '--label', 'bed', '--session', str(folder/'wrist-bed')]),
         ('Phase 1 pile evidence: review the overview and close view of the same brick. Observation moves only.',
          options + pile_views + ['--max-views', '3', '--output', str(folder/'pile-evidence')]),
-        ('Camera preview: observation moves ask for operator review', preview + ['--output', str(folder/'preview')]),
+        ('Fresh-session preview: calibrate first, start aimed at the A3 and review each automatic view', preview + ['--output', str(folder/'preview')]),
         ('Supervised full cycle: fresh discovery, pickup, placement and inspection',
          preview + ['--execute', '--inspection-view', s['inspection_view'], '--output', str(folder/'cycles')]),
     ]
@@ -162,7 +162,7 @@ def check(s):
     settings_path = data/'site/stack.json'
     settings = json.loads(settings_path.read_text()) if settings_path.is_file() else {}
     poses = json.loads(poses_path.read_text()) if poses_path.is_file() else {}
-    for name in {s['bed_view'], s['pile_view'], settings.get('ref_pose', 'row_pick')}:
+    for name in {s['pile_view'], settings.get('ref_pose', 'row_pick')}:
         if name != 'current' and name not in poses:
             problems.append(f'missing taught reference/view {name!r} in {poses_path}')
     if s['inspection_view'] not in ('auto', 'current') and s['inspection_view'] not in poses:

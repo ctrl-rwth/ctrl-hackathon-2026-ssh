@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from . import plan, stack
+from . import pile_model, plan, stack
 from .robot import Pose
 from .run import FIRST_TOUCH_ABOVE_PRESSED, Recipe, check_plan
 
@@ -114,32 +114,63 @@ def surface(points, stone, margin=0.0):
     return float(np.median(z))
 
 
-def capture_bed(scan, frame, layout, joint):
+def bed_observations(scan, frame, layout, joint):
     points = frame.local_points(scan)
     if not len(points):
-        return []
+        return {}
     low, high = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
-    slots, levels = [], {}
+    seen = {}
     for stone in layout['stones']:
         x, y = stone['x_mm'], stone['y_mm']
         if not (low[0] < x < high[0] and low[1] < y < high[1]):
             continue
-        z = surface(points, stone, -8)
-        if z is None:
+        # Unknown evidence at a previously observed slot invalidates its old
+        # verdict. A slot entirely outside this view keeps its previous evidence.
+        half = math.hypot(stone['length_mm'], stone['width_mm']) / 2 + joint
+        local = points[(abs(points[:, 0]-x) <= half) & (abs(points[:, 1]-y) <= half)]
+        if not len(local) or not np.any(np.linalg.norm(local[:, :2] - [x, y], axis=1) < stone['width_mm']/2):
             continue
-        if abs(z) <= 10:
+        z = surface(local, stone, -8)
+        state = 'unknown'
+        if z is not None and abs(z) <= 10:
             state = 'filled'
-        elif abs(z + stone['height_mm']) <= 12:
-            z = surface(points, stone, joint)
-            if z is None or abs(z + stone['height_mm']) > 12:
-                continue
-            state = 'empty'
-        else:
-            continue
-        slots.append({**stone, 'state': state})
-        levels[stone['laying_order']] = z
+        elif z is not None and abs(z + stone['height_mm']) <= 12:
+            z = surface(local, stone, joint)
+            if z is not None and abs(z + stone['height_mm']) <= 12:
+                state = 'empty'
+        seen[stone['laying_order']] = (state, z)
+    return seen
+
+
+def bed_slots(layout, evidence):
+    slots = [{**layout['by_order'][order], 'state': state} for order, (state, _) in evidence.items()]
     candidates = plan.local_candidates(layout, {'frame': 'vlad_bed_mm', 'slots': slots})
-    return [(s, levels[s['laying_order']]) for s in candidates]
+    return [(s, evidence[s['laying_order']][1]) for s in candidates]
+
+
+def easy_slots(layout, evidence, candidates):
+    """Prefer three free sides, then two adjacent free sides, on the observed laying front."""
+    cells = {}
+    for order, (state, _) in evidence.items():
+        stone = layout['by_order'][order]
+        x0, y0, x1, y1 = plan.grid_bounds(stone)
+        if stone.get('ellipse_status') == 'lay':
+            for x in range(x0, x1):
+                for y in range(y0, y1):
+                    cells[x, y] = state
+    eligible = []
+    for stone, z in candidates:
+        x0, y0, x1, y1 = plan.grid_bounds(stone)
+        sides = ([(x, y0-1) for x in range(x0, x1)], [(x1, y) for y in range(y0, y1)],
+                 [(x, y1) for x in range(x0, x1)], [(x0-1, y) for y in range(y0, y1)])
+        free = [all(cells.get(cell) == 'empty' for cell in side) for side in sides]
+        if any(free[i] and free[(i+1) % 4] for i in range(4)):
+            eligible.append((-sum(free), stone['laying_order'], stone, z))
+    return [(stone, z) for _, _, stone, z in sorted(eligible)]
+
+
+def capture_bed(scan, frame, layout, joint):
+    return bed_slots(layout, bed_observations(scan, frame, layout, joint))
 
 
 @dataclass
@@ -157,6 +188,46 @@ class Planner:
     target: dict | None = None
     reasons: list = field(default_factory=list)
 
+    detector: object | None = None
+    bed_evidence: dict = field(default_factory=dict)
+    far_scan: object | None = None
+    modeled: list = field(default_factory=list)
+    attempted_close: set = field(default_factory=set)
+    survey_poses: tuple = ()
+    stationary_bed: bool = False
+    slot_policy: str = "open"
+    bed_depth_views: list = field(default_factory=list)
+
+    def record_bed_depth(self, scan):
+        """Keep observed geometry from all bed views in this stationary survey."""
+        points = self.frame.local_points(scan)
+        size = self.layout['parameters']['real_interior_size_mm']
+        inside = ((points[:, :2] >= 0) & (points[:, :2] < size)).all(axis=1)
+        self.bed_depth_views.append(points[inside].astype(np.float32))
+
+    def save_bed_model(self, directory):
+        """Median measured Z per 10 mm cell, sample counts and unseen cells (NaN)."""
+        size = self.layout['parameters']['real_interior_size_mm']
+        n = math.ceil(size / 10)
+        points = np.concatenate(self.bed_depth_views)
+        # A later marker fit can move the reference by a few mm. Keep each
+        # view in the original, stationary bed frame throughout a survey.
+        xy = np.clip(np.floor(points[:, :2] / 10).astype(int), 0, n - 1)
+        cell = xy[:, 1]*n + xy[:, 0]
+        order = np.lexsort((points[:, 2], cell))
+        cells, starts, counts = np.unique(cell[order], return_index=True, return_counts=True)
+        height = np.full(n*n, np.nan, np.float32)
+        samples = np.zeros(n*n, np.int32)
+        z = points[order, 2]
+        height[cells] = (z[starts + (counts-1)//2] + z[starts + counts//2]) / 2
+        samples[cells] = counts
+        np.savez_compressed(directory/'bed-model.npz', top_z_mm=height.reshape(n, n),
+                            sample_count=samples.reshape(n, n), cell_mm=10.,
+                            bed_origin_base_mm=self.frame.origin, bed_axes_base=self.frame.axes)
+        return dict(file='bed-model.npz', measured_cells=len(cells), total_cells=n*n,
+                    views=len(self.bed_depth_views))
+
+
     def outside_bed(self, xy):
         if self.frame is None:
             return True
@@ -170,25 +241,46 @@ class Planner:
         if role in ('overview', 'bed'):
             frame = locate_board(scan, self.marker_xy)
             if frame is not None:
-                self.frame = frame
-                self.slots = []
+                if self.frame is not None:
+                    size = self.layout['parameters']['real_interior_size_mm']
+                    # A displaced anchor changes every slot's physical location.
+                    corners = ([0, 0, 0], [size, 0, 0], [0, size, 0], [size, size, 0])
+                    shift = max(np.linalg.norm(frame.to_base(v)-self.frame.to_base(v)) for v in corners)
+                    if self.stationary_bed and shift > 25:
+                        raise ValueError(f'stationary bed anchor disagrees by {shift:.0f} mm across the plan')
+                    if not self.stationary_bed and shift > 5:
+                        self.bed_evidence.clear()
+                        self.bed_depth_views.clear()
+                        self.frame = frame
+                else:
+                    self.frame = frame
             if self.frame is not None:
-                current = capture_bed(scan, self.frame, self.layout, self.joint)
-                if current or role == 'bed':
-                    self.slots = current
+                self.record_bed_depth(scan)
+                self.bed_evidence.update(bed_observations(scan, self.frame, self.layout, self.joint))
+                self.slots = bed_slots(self.layout, self.bed_evidence)
+                if self.slot_policy == 'easy':
+                    self.slots = easy_slots(self.layout, self.bed_evidence, self.slots)
         if role in ('overview', 'pile') and len(scan.B) >= 200:
             # Estimate a search plane from this pile, without a taught pile location.
             z = float(np.percentile(scan.B[:, 2], 85))
-            found = [{**c, 'search_z': z} for c in stack.far_candidates(scan, z)
-                     if self.outside_bed([c['x'], c['y']])]
+            if self.detector is None:
+                proposals = [{**c, 'search_z': z} for c in stack.far_candidates(scan, z)]
+            else:
+                proposals = self.detector.propose(scan, self.settings['layer_top_z'])
+            found = [c for c in proposals if self.outside_bed([c['x'], c['y']])]
             if found or role == 'pile':
+                self.far_scan = scan
+                self.attempted_close.clear()
+                self.modeled = []
                 self.candidates = found
                 self.pickup = None
         self.candidates = [c for c in self.candidates if self.outside_bed([c['x'], c['y']])]
         if self.pickup and not self.outside_bed([self.pickup.x, self.pickup.y]):
             self.pickup = None
         self.reasons = []
-        if role == 'close':
+        if role == 'close' and self.detector is not None:
+            self._model_close(scan)
+        elif role == 'close':
             self.pickup = None
             rejected = []
             for candidate in self.candidates:
@@ -206,6 +298,30 @@ class Planner:
             # Try an unexamined stone first on the next close look.
             self.candidates = [c for c in self.candidates if c not in rejected] + rejected
         self.target = self.build_target()
+
+    def _model_close(self, scan):
+        self.pickup = None
+        self.modeled = []
+        if self.far_scan is None or not self.candidates:
+            self.reasons.append('no wrist pile overview')
+            return
+        if np.linalg.norm(scan.tbc - self.far_scan.tbc) < 1:
+            self.reasons.append('close scan repeats the overview camera position')
+            return
+        for row in self.detector.match(self.far_scan, scan, self.candidates):
+            idx = row['id']
+            if 'pose' not in row:
+                self.reasons.append(f"pile #{idx}: {row['reason']}")
+                continue
+            pose = row['pose']
+            stone = pile_model.qualify(scan, pose, self.settings)
+            if not self.outside_bed([stone.x, stone.y]):
+                stone.ok, stone.reason = False, 'model overlaps the bed'
+            self.modeled.append(dict(id=idx, pose=pose, grip_ok=stone.ok, reason=stone.reason, checks=stone.checks))
+            if stone.ok:
+                self.pickup = stone
+                return
+            self.reasons.append(f'pile #{idx}: {stone.reason}')
 
     def missing(self):
         missing = []
@@ -225,7 +341,10 @@ class Planner:
         if not needs:
             return None
         def value(view):
-            role = view[0]
+            role, source = view
+            if source == 'candidate' and self.detector is not None and not any(
+                    c['id'] not in self.attempted_close for c in self.candidates):
+                return 0
             if role == 'overview':
                 return sum(n in ('bed', 'pile') for n in needs)
             return int(role in needs)

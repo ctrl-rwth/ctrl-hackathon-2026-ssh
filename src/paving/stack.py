@@ -280,8 +280,21 @@ def examine(scan: Scan, cand: dict, s: dict, allow_flip: bool = False, min_score
         return st
     f = fit_outline(scan, (cand["x"], cand["y"]), layer_z, cand["long_y"])
     st.x, st.y, st.angle, st.score = f["x"], f["y"], f["angle"], f["score"]
+    return check_grip(scan, st, s, allow_flip, min_score)
+
+
+def check_grip(scan, st, s, allow_flip=False, min_score=40.0):
+    """Check an already localized face without moving its centre or changing its heading."""
+    B = scan.B
+    xy = B[:, :2]
+    size = (W, L) if st.long_y else (L, W)
+    inner = (size[0] - 30, size[1] - 30)
+    layer_z = st.layer_z
     on = _box_mask(xy, (st.x, st.y), inner, st.angle)
     zs = B[on, 2]
+    if len(zs) < 50:
+        st.reason = "insufficient close depth on the fitted face"
+        return st
     spread = float(np.subtract(*np.percentile(zs, [90, 10])))
     A = np.c_[B[on, 0] - st.x, B[on, 1] - st.y, np.ones(on.sum())]
     slope = np.linalg.lstsq(A, zs, rcond=None)[0]
@@ -400,6 +413,14 @@ def annotate(scan: Scan, stones: list, z: float, path: Path) -> None:
 
 
 # ---------------------------------------------------------------- camera (lazy: only on the computer at the robot)
+def colour_points(xyz, dist, lens_info=None):
+    """Convert one O3R depth capture to the calibrated colour camera frame (metres)."""
+    import cv2
+    e = json.loads((lens_info or first_file(LENS_INFO_CANDIDATES)).read_text())["extrinsic_optic_to_user"]     # 3D points -> colour camera frame
+    Re = cv2.Rodrigues(np.array([e["rot_x"], e["rot_y"], e["rot_z"]]))[0]
+    return (xyz[dist > 0.05].reshape(-1, 3) - np.array([e["trans_x"], e["trans_y"], e["trans_z"]])) @ Re
+
+
 def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None = None,
               *, fixed_pose: Pose | None = None, lens_info: Path | None = None) -> Scan:
     """One 2D picture and one depth frame from the wrist head, with the robot pose read at that moment."""
@@ -426,9 +447,7 @@ def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None 
     f3 = frame(o3r, s["port_3d"], [buffer_id.XYZ, buffer_id.RADIAL_DISTANCE_IMAGE])
     xyz = np.asarray(f3.get_buffer(buffer_id.XYZ), dtype=np.float32)
     dist = np.asarray(f3.get_buffer(buffer_id.RADIAL_DISTANCE_IMAGE), dtype=np.float32)
-    e = json.loads((lens_info or first_file(LENS_INFO_CANDIDATES)).read_text())["extrinsic_optic_to_user"]     # 3D points -> colour camera frame
-    Re = cv2.Rodrigues(np.array([e["rot_x"], e["rot_y"], e["rot_z"]]))[0]
-    P = (xyz[dist > 0.05].reshape(-1, 3) - np.array([e["trans_x"], e["trans_y"], e["trans_z"]])) @ Re
+    P = colour_points(xyz, dist, lens_info)
     if save_dir is not None:
         save_dir.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(save_dir / f"{name}.png"), img)
