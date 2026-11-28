@@ -15,6 +15,7 @@ Hand-in: Sunday 29 Nov 2026, 12:00. Repo, this README, and a demo video (max 2 m
 | Picking a stone from the stack | **Works** | Recipe in `calibration/grasp.json`. Worked on two blocks, held on a lift to 27 cm. |
 | Carrying | **Works** | By turning joint 1 only (`turn_joint1`). |
 | Laying a row from taught positions (`scripts/lay_row.py`) | **New, not run on the robot yet** | Written 28 Nov after the last robot slot. Runs on the fake and the simulated robot. |
+| Laying from Vlad's plan (`scripts/lay_plan.py`) | **New, not run on the robot yet** | Turns plan stones into robot targets after a two-pose calibration of the bed. Runs on the fake robot with the real plan file. |
 | Placing with a few-mm joint | **Not solved** | Slide-in jammed. L-corner loop: one real placement, 19 mm end joint (target 5). Straight down with depth check is built, not tested on the robot. |
 | New `PavingServer.mod` (handshake fix, faster joint-1 turns) | **Not on the robot yet** | Tested offline only (`tests/test_handshake.py`). Load it in the next slot. |
 | Hand-eye calibration of the wrist camera | **Blocked** | The camera head turns with joint 6 (0.43° per degree). Fix the mount and cable first. Do not use a `calibration/handeye.json`. |
@@ -92,6 +93,9 @@ All commands below run from this folder.
 |---|---|---|
 | `python3 -s scripts/lay_row.py <pick> <place> -n 3 --place-dir-xy 0 1 --pick-dir-xy 0 -1 --dry-run` | Prints the plan and checks it against the workspace box last used on the robot. | no |
 | `python3 -s scripts/lay_row.py <pick> <place> -n 3 --place-dir <name> --pick-dir-xy 0 -1` | Same row on the fake robot (`--sim`: simulated GoFa). | no |
+| `python3 -s scripts/lay_plan.py calibrate <pose_a> <order_a> <pose_b> <order_b>` | Writes `calibration/bed_in_base.json` from two taught poses seated on known plan stones. | no |
+| `python3 -s scripts/lay_plan.py list --orders 1-20` | Plan stones and their robot targets. | no |
+| `python3 -s scripts/lay_plan.py lay <pick> --orders 13-15 --pick-dir-xy 0 -1` | Lays those plan stones on the fake robot (`--sim`, `--dry-run`; `--real` asks before every stone). | only with `--real` |
 | `... --real` | Same row on the GoFa. Prints the plan, then needs a "y" before every stone. | moves, vacuum, asks per stone |
 
 `lay_row.py` lays a straight row from two taught positions in `positions.json` (save them with `positions.py save`):
