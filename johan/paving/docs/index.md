@@ -63,7 +63,7 @@ The PC never drives the motors itself. It can only ask, and the robot program de
 
 | Part | Details |
 |---|---|
-| Robot | ABB GoFa CRB 15000 (5 kg, 0.95 m), torque sensors in every joint |
+| Robot | ABB GoFa CRB 15000-10/1.52 (10 kg payload, 1.52 m reach), torque sensors in every joint |
 | Controller | OmniCore C30, RobotWare 7.21.6, options incl. Force Control |
 | Mobile base | Clearpath Husky A200 (not used yet) |
 | Gripper | Vacuum gripper (not connected yet) |
