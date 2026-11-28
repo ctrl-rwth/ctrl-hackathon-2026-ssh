@@ -1,6 +1,6 @@
 # Shared code integration plan
 
-[`rapid/PavingServer.mod`](rapid/PavingServer.mod) is the ABB RAPID module that runs on the GoFa controller. It was copied from Johan's committed module. The current [hackathon project](../johan/paving/README.md) still runs from `johan/paving/`, and its installer still loads the copy at `johan/paving/rapid/PavingServer.mod`. Keep the copies in step until the installer is migrated.
+The runnable [hackathon project](../johan/paving/README.md) lives in `johan/paving/`. Its installer loads [`PavingServer.mod`](../johan/paving/rapid/PavingServer.mod) onto the GoFa controller. This directory documents the plan for integrating the team’s code.
 
 ## First milestone
 

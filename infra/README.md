@@ -158,7 +158,7 @@ the Python process. Use Remote Desktop if you need the RobotStudio window.
 2. **Code and credentials.** Use a Git clone in WSL and sync the selected commit through Git. The current
    Python entry points are in `johan/paving/`. An existing standalone copy of the paving project also
    works if it has the same entry points. Keep the virtual controller login in the WSL project's local
-   `.env`. Use the shared [PavingServer.mod](../src/rapid/PavingServer.mod) in the virtual station.
+   `.env`. Use [Johan’s PavingServer.mod](../johan/paving/rapid/PavingServer.mod) in the virtual station.
 3. **Start the GoFa station.** Open RobotStudio in the Windows desktop, start the GoFa Virtual Controller,
    and identify its HTTPS Robot Web Services port. Follow the
    [virtual controller setup](../johan/paving/docs/2026-11-28-offline-sim.md#level-3-robotstudio-virtual-controller).

@@ -16,14 +16,14 @@ With NumPy available in your Python environment, run the offline demo from the r
 (cd johan/paving && ROBOT_SIM=1 ROBOT_SIM_SPEED=0 python3 scripts/sim_demo.py)
 ```
 
-The Python client on the connected computer sends requests over ABB Robot Web Services (RWS). The physical controller runs [`PavingServer.mod`](src/rapid/PavingServer.mod) and reports the result. Johan demonstrated vacuum pickup on two real blocks. Repeatable placement in the bed is still being validated. [Command flow](johan/paving/docs/index.md#how-a-command-flows) · [Physical test record](johan/paving/calibration/grasp.json)
+The Python client on the connected computer sends requests over ABB Robot Web Services (RWS). The physical controller runs [`PavingServer.mod`](johan/paving/rapid/PavingServer.mod) and reports the result. Johan demonstrated vacuum pickup on two real blocks. Repeatable placement in the bed is still being validated. [Command flow](johan/paving/docs/index.md#how-a-command-flows) · [Physical test record](johan/paving/calibration/grasp.json)
 
 ## Find files and collaborate
 
 | Path | Purpose |
 |---|---|
 | [johan/paving/](johan/paving/README.md) | Runnable hackathon project, with the Python client, RAPID module, simulator and tests |
-| [src/](src/README.md) | Shared RAPID module and plan for integrating the team’s code |
+| [src/](src/README.md) | Plan for integrating the team’s code |
 | [docs/](docs/challenge.md) | Challenge brief, deliverables and [reference material](docs/links.md) |
 | [infra/](infra/README.md) | Shared Mac, SSH and onboarding |
 | `docs/ai/`, `data/` | Local working notes and large files on the shared host |
