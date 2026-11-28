@@ -43,13 +43,14 @@ class GofaBridge(Node):
     def __init__(self):
         super().__init__("gofa_bridge")
         self.fake = self.declare_parameter("fake", False).value
+        self.sim = self.declare_parameter("sim", False).value          # simulated GoFa with kinematics (paving.robot.sim)
         self.enable_motion = self.declare_parameter("enable_motion", False).value
         self.speed = min(100.0, self.declare_parameter("speed_mm_s", 30.0).value)
         rate = self.declare_parameter("rate_hz", 10.0).value
 
         # two connections: the state timer keeps polling while a move blocks on the other one
-        self.reader = connect(fake=self.fake)
-        self.commander = connect(fake=self.fake)
+        self.reader = connect(fake=self.fake, sim=self.sim or None)
+        self.commander = connect(fake=self.fake, sim=self.sim or None)
         self.busy = threading.Lock()
         self.last_result = "none"
         self.conf = (0, 0, 0, 0)
@@ -68,7 +69,7 @@ class GofaBridge(Node):
 
         self.add_on_set_parameters_callback(self.on_params)  # motion and speed can be changed while running
 
-        mode = "FAKE robot" if self.fake else "real GoFa"
+        mode = "FAKE robot" if self.fake else ("SIMULATED GoFa" if self.sim else "real GoFa")
         self.get_logger().info(f"{mode}, motion {'ENABLED' if self.enable_motion else 'disabled (dry run)'}, "
                                f"speed {self.speed:g} mm/s")
 
@@ -173,8 +174,8 @@ class GofaBridge(Node):
 
     def on_start(self, _req, res):
         """Starts PavingMain from its first line. Refused while the program runs or in manual mode."""
-        if self.fake:
-            res.success, res.message = True, "fake robot: nothing to start"
+        if self.fake or self.sim:
+            res.success, res.message = True, "simulated robot: nothing to start"
             return res
         try:
             st = self.commander.state()

@@ -35,6 +35,11 @@ Visualization Manager:
       Shape: Axes
       Axes Length: 0.2
       Axes Radius: 0.01
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Scene (blocks, stack, plan, targets)
+      Enabled: true
+      Topic:
+        Value: /paving/scene
   Global Options:
     Fixed Frame: base_link
     Background Color: 48; 48; 48

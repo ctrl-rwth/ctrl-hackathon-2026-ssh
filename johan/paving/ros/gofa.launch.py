@@ -2,6 +2,7 @@
 
     ros2 launch ros/gofa.launch.py                       real robot, dry run (no motion)
     ros2 launch ros/gofa.launch.py fake:=true rviz:=true
+    ros2 launch ros/gofa.launch.py sim:=true rviz:=true          digital twin: simulated GoFa + scene (no robot needed)
     ros2 launch ros/gofa.launch.py enable_motion:=true speed_mm_s:=30.0
     ros2 launch ros/gofa.launch.py egm:=true rviz:=true        EGM streaming instead of RWS (see docs/2026-11-28-egm-setup.md)
 """
@@ -25,6 +26,8 @@ def robot_description() -> str:
 
 def generate_launch_description():
     args = [DeclareLaunchArgument("fake", default_value="false"),
+            DeclareLaunchArgument("sim", default_value="false"),
+            DeclareLaunchArgument("plan", default_value="false"),
             DeclareLaunchArgument("enable_motion", default_value="false"),
             DeclareLaunchArgument("speed_mm_s", default_value="30.0"),
             DeclareLaunchArgument("rviz", default_value="false"),
@@ -33,6 +36,7 @@ def generate_launch_description():
     bridge = ExecuteProcess(
         cmd=["python3", "-s", str(ROS_DIR / "gofa_bridge.py"), "--ros-args",
              "-p", ["fake:=", LaunchConfiguration("fake")],
+             "-p", ["sim:=", LaunchConfiguration("sim")],
              "-p", ["enable_motion:=", LaunchConfiguration("enable_motion")],
              "-p", ["speed_mm_s:=", LaunchConfiguration("speed_mm_s")]],
         condition=UnlessCondition(LaunchConfiguration("egm")), output="screen")
@@ -45,4 +49,7 @@ def generate_launch_description():
                  parameters=[{"robot_description": robot_description()}], output="screen")
     rviz = Node(package="rviz2", executable="rviz2", arguments=["-d", str(ROS_DIR / "gofa.rviz")],
                 condition=IfCondition(LaunchConfiguration("rviz")), output="log")
-    return LaunchDescription(args + [bridge, egm_bridge, model, rviz])
+    scene = ExecuteProcess(
+        cmd=["python3", "-s", str(ROS_DIR / "scene_markers.py"), "--ros-args", "-p", ["plan:=", LaunchConfiguration("plan")]],
+        output="log")
+    return LaunchDescription(args + [bridge, egm_bridge, model, rviz, scene])
