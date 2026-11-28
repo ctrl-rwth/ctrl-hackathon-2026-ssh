@@ -52,6 +52,45 @@ def test_marker_pose_and_depth_slot():
     assert plan2.locate_board(scan, (0, 0)) is None
 
 
+def test_a3_bed_pose_from_a_rotated_fisheye_view():
+    scan, layout = scene()
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
+    board = cv2.aruco.CharucoBoard((9, 6), 42, 31, dictionary)
+    pattern = board.generateImage((756, 504))
+    # A real fisheye pixel represents a ray. Paint this ray's known intersection
+    # with the printed page, independently of the pose solver.
+    ys, xs = np.indices(scan.img.shape[:2], dtype=np.float64)
+    pixels = np.stack((xs, ys), axis=-1).reshape(-1, 1, 2)
+    scan.D = np.array([.02, -.003, .001, 0.])
+    rays = cv2.fisheye.undistortPoints(pixels, scan.K, scan.D).reshape(-1, 2)
+    marker_xy = np.array([85., 125.])
+    scan.tbc = np.r_[marker_xy + [189., 126.], 550.]
+    turn = cv2.Rodrigues(np.array([0., 0., .32]))[0]
+    scan.Rbc = turn @ np.diag([1., -1., -1.])
+    base = np.column_stack([rays, np.ones(len(rays))]) @ scan.Rbc.T
+    xy = (scan.tbc[:2] - scan.tbc[2] * base[:, :2] / base[:, 2, None]) - marker_xy
+    uv = np.column_stack((2 * xy[:, 0], 2 * (252 - xy[:, 1]))).astype(np.float32)
+    uv = uv.reshape(*xs.shape, 2)
+    img = cv2.remap(pattern, uv, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    scan.img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    planner = plan2.Planner(layout, marker_xy, Pose(0, 0, 0), dict(stack.SITE), 3, LAST_REAL_BOX)
+    planner.observe(scan, 'bed')
+    assert planner.frame.board_type == 'charuco-A3'
+    assert planner.frame.origin == pytest.approx([0, 0, 0], abs=3)
+    assert planner.frame.axes == pytest.approx(np.eye(3), abs=.01)
+    assert [stone['laying_order'] for stone, _ in planner.slots] == [2]
+
+
+def test_smaller_charuco_sheet_is_not_an_a3_bed_reference():
+    scan, _ = scene()
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
+    a4 = cv2.aruco.CharucoBoard((7, 5), 35, 26, dictionary)
+    image = np.full((600, 800), 255, np.uint8)
+    image[100:500, 120:680] = a4.generateImage((560, 400))
+    scan.img = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    assert plan2.locate_board(scan, (0, 0)) is None
+
+
 def test_planner_chooses_views_and_builds_one_target(tmp_path, monkeypatch):
     scan, layout = scene()
     ref = Pose(999, 999, 999, (.5, .5, .5, .5))

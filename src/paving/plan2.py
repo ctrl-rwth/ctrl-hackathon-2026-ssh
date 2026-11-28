@@ -18,6 +18,7 @@ class BedFrame:
     origin: np.ndarray
     axes: np.ndarray
     reprojection_px: float
+    board_type: str | None = None
 
     def to_base(self, xyz):
         return self.origin + self.axes @ xyz
@@ -26,11 +27,10 @@ class BedFrame:
         return (scan.B - self.origin) @ self.axes
 
 
-def locate_board(scan, marker_xy):
-    """Fit the known 100 mm printed 2x2 board in the calibrated fisheye image."""
+def _grid_points(image):
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     board = cv2.aruco.GridBoard((2, 2), 40, 20, dictionary)
-    corners, ids, _ = cv2.aruco.ArucoDetector(dictionary).detectMarkers(scan.img)
+    corners, ids, _ = cv2.aruco.ArucoDetector(dictionary).detectMarkers(image)
     if ids is None:
         return None
     if len(set(ids.ravel()).intersection(board.getIds().ravel())) < 2:
@@ -38,9 +38,39 @@ def locate_board(scan, marker_xy):
     objects, pixels = board.matchImagePoints(corners, ids)
     if objects is None or len(objects) < 8 or len(set(ids.ravel())) != len(ids):
         return None
+    return objects, pixels
+
+
+def _a3_points(image):
+    # Geometry of the landscape charuco_A3.pdf, in millimetres.
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
+    board = cv2.aruco.CharucoBoard((9, 6), 42, 31, dictionary)
+    corners, ids, _, markers = cv2.aruco.CharucoDetector(board).detectBoard(image)
+    if ids is None or len(ids) < 8 or board.checkCharucoCornersCollinear(ids):
+        return None
+    # The smaller A4 print shares IDs 0..16 but has a different scale.
+    if markers is None or not np.any((markers >= 17) & (markers < 27)):
+        return None
+    return board.matchImagePoints(corners, ids)
+
+
+def locate_board(scan, marker_xy):
+    """Locate one supported sheet using the bottom-left of its active pattern."""
+    fits = []
+    for name, height, detect in (('grid-2x2', 100, _grid_points), ('charuco-A3', 252, _a3_points)):
+        points = detect(scan.img)
+        if points is not None:
+            frame = _fit_board(scan, marker_xy, *points, height, name)
+            if frame is not None:
+                fits.append(frame)
+    # One measured offset cannot describe two different sheets in the same view.
+    return fits[0] if len(fits) == 1 else None
+
+
+def _fit_board(scan, marker_xy, objects, pixels, height, name):
     objects = objects.reshape(-1, 3).astype(float)
     # Use marker-local right/up coordinates for PnP, then subtract the plan offset.
-    objects[:, 1] = 100 - objects[:, 1]
+    objects[:, 1] = height - objects[:, 1]
     pixels = pixels.reshape(-1, 1, 2).astype(float)
     normalized = cv2.fisheye.undistortPoints(pixels, scan.K, scan.D)
     ok, rv, tv = cv2.solvePnP(objects, normalized, np.eye(3), None)
@@ -55,7 +85,7 @@ def locate_board(scan, marker_xy):
             or axes[2, 2] < math.cos(math.radians(6))):
         return None
     origin = scan.tbc + scan.Rbc @ tv.ravel() - axes @ np.array([*marker_xy, 0.0])
-    return BedFrame(origin, axes, error)
+    return BedFrame(origin, axes, error, name)
 
 
 def surface(points, stone, margin=0.0):

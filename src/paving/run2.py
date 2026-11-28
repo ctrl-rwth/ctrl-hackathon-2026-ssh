@@ -265,6 +265,7 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
                  'bed_origin_mm': frame.origin.tolist() if frame else None,
                  'bed_axes': frame.axes.tolist() if frame else None,
                  'marker_fit_px': frame.reprojection_px if frame else None,
+                 'bed_board_type': frame.board_type if frame else None,
                  'empty_orders': [s['laying_order'] for s, _ in planner.slots],
                  'pile_candidates': len(planner.candidates), 'rejections': list(planner.reasons),
                  'overlay': overlay(scan, planner, directory, index)}
@@ -297,7 +298,7 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--view', type=view_spec, action='append', required=True,
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
     parser.add_argument('--marker-xy', type=float, nargs=2, required=True, metavar=('X', 'Y'),
-                        help='bottom-left of active board in plan mm')
+                        help='plan X Y in mm of the bottom-left of the A3 checkerboard or four-tag pattern')
     parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
     parser.add_argument('--plan', type=Path, default=REPO / 'vlad' / 'paving_plan.json')
     parser.add_argument('--positions', type=Path, default=POSITIONS)

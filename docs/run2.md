@@ -165,7 +165,7 @@ Record the plan order, measured gaps at both ends, each inspection decision, any
 
 ### 2. Set up the physical scene
 
-1. Print the [marker board](../nick/reference-board.svg) at 100% and measure the active pattern across its outer edges (100 mm). Fix it flat at paver-top height with its axes aligned to the digital layout. Record the bottom-left active corner’s plan coordinates. Leave the board fixed to the bed through both setups.
+1. Reuse the [A3 wrist-calibration sheet](../johan/paving/calibration/charuco_A3.pdf) or print the [four-tag grid](../nick/reference-board.svg) at actual size. Run2 automatically recognizes either. The A3 checkerboard measures 378 × 252 mm with 42 mm squares. The four-tag pattern measures 100 × 100 mm. Fix it flat at paver-top height with its axes aligned to the digital layout. For A3, hold the page in landscape with the printed caption below the checkerboard. Use the bottom-left corner of the checkerboard itself for `--marker-xy X Y`. For the grid, use the bottom-left of the active tag pattern. Include the whole sheet in the initial bed view. Leave the board fixed to the bed through both setups.
 2. Confirm the camera mounts and cup geometry match their calibration. Park the Husky with the next bed patch and pile within reach. Capture an overview. If the wide camera sees both targets, use it for discovery. If it misses one, use a wrist overview for that target.
 3. Choose an identifiable reference stone and slot for checking predictions. Record their independently measured locations relative to the current arm base, their orientations and the relevant surface heights. Agree on acceptable center, angle, height and joint errors from the actual stone, cup footprint and slot clearances before reviewing predictions.
 

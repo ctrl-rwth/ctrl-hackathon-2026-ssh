@@ -6,7 +6,7 @@
 
 | Reference | How we obtain it | When it changes |
 |---|---|---|
-| Digital layout and marker location on the bed | Use Vlad’s plan. On the existing partly paved bed, fix the marker flat at paver-top height, align its X axis with plan X, and record the active pattern’s bottom-left corner in plan millimetres. Check that the printed active pattern is 100 mm across. | Update if the board moves relative to the bed or the layout changes. |
+| Digital layout and marker location on the bed | Use Vlad’s plan. On the existing partly paved bed, fix the marker flat at paver-top height, align its X axis with plan X, and record the active pattern’s bottom-left corner in plan millimetres. Run2 recognizes the [A3 ChArUco checkerboard](../johan/paving/calibration/charuco_A3.pdf) (378 × 252 mm active area, 42 mm squares) and the [four-tag grid](../nick/reference-board.svg) (100 × 100 mm). Use one sheet as the reference. | Update if the board moves relative to the bed or the layout changes. |
 | Cameras and suction cups on the robot | Use the wrist-camera calibration and verify the cups’ center, orientation and contact height. Measure the wide camera’s pose relative to the arm base if it will direct the wrist. | Check after remounting a camera or changing the gripper. |
 | Bed and pile relative to the arm | Observe the marker and pile after parking. Use the camera pose at exposure to express each observation in the arm-base frame. | Refresh both after the Husky moves. Refresh the pile after a pick and the local bed view after placement. |
 
