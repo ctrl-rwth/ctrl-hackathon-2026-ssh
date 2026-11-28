@@ -42,7 +42,7 @@ def test_easy_slots_require_two_adjacent_observed_free_sides():
     assert plan2.easy_slots(layout, evidence, options) == []
 
 
-def test_auto_cli_captures_bed_pair_before_pile_and_aims_own_close(tmp_path, monkeypatch):
+def test_auto_cli_confirms_slot_before_pile_and_aims_own_close(tmp_path, monkeypatch):
     scan, layout = scene()
     pile = SimpleNamespace(**vars(scan))
     pile.tbc = np.array([-350., 50., 600.])
@@ -66,6 +66,11 @@ def test_auto_cli_captures_bed_pair_before_pile_and_aims_own_close(tmp_path, mon
     seen = []
     def acquire(view, planner, ctx, folder, index):
         seen.append(view)
+        if view[1] == 'adaptive-survey':
+            angled = SimpleNamespace(**vars(scan))
+            angled.img = np.zeros_like(scan.img)
+            angled.tbc = scan.tbc + [300, 0, 0]
+            return angled
         return {'bed': scan, 'pile': pile, 'close': close}[view[0]]
     monkeypatch.setattr(run2, 'acquire_live', acquire)
     poses = tmp_path/'poses.json'
@@ -73,12 +78,90 @@ def test_auto_cli_captures_bed_pair_before_pile_and_aims_own_close(tmp_path, mon
                                  for k in ('row_pick', 'stack_view_high')}))
     assert run2.main(['--live', '--positions', str(poses), '--handeye', str(stack.first_file(stack.HANDEYE_CANDIDATES)),
                       '--marker-xy', '0', '0', '--joint-mm', '3',
-                      '--max-views', '5', '--output', str(tmp_path)]) == 2
-    assert seen == [('bed','current'), ('bed','survey-a'), ('bed','survey-b'),
+                      '--bed-survey-goal', 'slot', '--slot-policy', 'open', '--max-views', '4', '--output', str(tmp_path)]) == 2
+    assert seen == [('bed','current'), ('bed','adaptive-survey'),
                     ('pile','stack_view_high'), ('close','candidate')]
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
     assert report['views'][-1]['rejections'] == ['pile #6: ambiguous depth']
-    assert report['bed_model']['views'] == 3
+    assert report['bed_model']['views'] == 2
+    assert report['bed_survey']['confirmed_orders'] == [2]
     model = np.load(next(tmp_path.glob('live-*/bed-model.npz')))
     assert np.isnan(model['top_z_mm'][model['sample_count'] == 0]).all()
     assert model['sample_count'].sum() > 0
+
+
+def test_map_choose_view_over_missing_depth_and_stop_at_actual_coverage(tmp_path):
+    from src.paving.bed_survey import BedSurvey
+
+    scan, layout = scene()
+    planner = plan2.Planner(layout, (0, 0), Pose(0, 0, 400), dict(stack.SITE), 3,
+                            {k: [-4000, 4000] for k in 'xyz'})
+    planner.frame = plan2.BedFrame(np.zeros(3), np.eye(3), 0)
+    he = {'T_tool0_cam': {'R': np.eye(3), 't_m': np.zeros(3)}}
+    survey = BedSurvey(he, 'map', .90)
+    grid = tmp_path/'grid.npz'
+    counts = np.ones((244, 244), int)
+    counts[:, 160:] = 0
+    np.savez(grid, sample_count=counts)
+    decision = survey.decide(planner, scan, grid, 3, run2.aimed_wrist_pose)
+    assert decision['action'] == 'capture'
+    assert decision['focus_bed_xy_mm'][0] >= 1600
+    assert survey.decide(planner, scan, grid, 0, run2.aimed_wrist_pose)['action'] == 'stop'
+    counts[:, 160:] = 1
+    np.savez(grid, sample_count=counts)
+    assert survey.decide(planner, scan, grid, 0, run2.aimed_wrist_pose)['action'] == 'complete'
+
+
+def test_stale_depth_or_same_direction_cannot_confirm_slot(tmp_path):
+    from src.paving.bed_survey import BedSurvey
+
+    scan, layout = scene()
+    planner = plan2.Planner(layout, (0, 0), Pose(0, 0, 400), dict(stack.SITE), 3,
+                            {k: [-2000, 2000] for k in 'xyz'})
+    planner.observe(scan, 'bed')
+    planner.save_bed_model(tmp_path)
+    survey = BedSurvey({'T_tool0_cam': {'R': np.eye(3), 't_m': np.zeros(3)}}, 'slot', .9)
+    def observe():
+        return survey.decide(planner, scan, tmp_path/'bed-model.npz', 2, run2.aimed_wrist_pose)
+    assert observe()['action'] == 'capture'
+    assert observe()['confirmed_orders'] == []
+    scan.B = scan.B[:100]
+    scan.tbc += [300, 0, 0]
+    assert observe()['confirmed_orders'] == []
+
+
+def test_session_map_reused_after_anchor_check_and_failed_motion_invalidates_slot(tmp_path):
+    from src.paving.bed_survey import BedSurvey
+    scan, layout = scene()
+    layout['parameters']['real_interior_size_mm'] = 215
+    def planner():
+        obj = plan2.Planner(layout, (0, 0), Pose(0, 0, 400), dict(stack.SITE), 3,
+                            {k: [-2000, 2000] for k in 'xyz'})
+        obj.observe(scan, 'bed')
+        return obj
+    first = planner()
+    source = tmp_path/'live-first'
+    source.mkdir()
+    key = 'test session'
+    session = BedSurvey({}, 'session', .5, session_key=key)
+    checkpoint = session.checkpoint(first, source)
+    log = dict(started_at=0, bed_session_key=key, survey_checkpoint=checkpoint)
+    (source/'report.json').write_text(json.dumps(log))
+    next_dir = tmp_path/'live-next'
+    next_dir.mkdir()
+    # Marker alone on subsequent runs returns no depth on the paving front.
+    scan.B = scan.B[:0]
+    second = planner()
+    resume = BedSurvey({}, 'session', .5, session_key=key)
+    decision = resume.decide(second, scan, next_dir/'bed-model.npz', 0, None)
+    assert decision['action'] == 'complete' and decision['confirmed_orders'] == [2]
+    assert decision['reused_map'] == source.name
+    log.update(target={'stone': 2}, placement_attempts=[{'started_at': checkpoint['time']+1}])
+    (source/'report.json').write_text(json.dumps(log))
+    third = planner()
+    BedSurvey({}, 'session', .5, session_key=key).restore(third, next_dir)
+    assert third.bed_evidence[2][0] == 'unknown'
+    fourth = planner()
+    fourth.frame.origin[0] += 20
+    BedSurvey({}, 'session', .5, session_key=key).restore(fourth, next_dir)
+    assert not fourth.bed_evidence

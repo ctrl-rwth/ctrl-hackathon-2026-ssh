@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from . import plan, plan2, run, stack
+from .bed_survey import BedSurvey
 from .config import POSITIONS, REPO, RUNS
 from .robot import Pose, RobotError, connect
 
@@ -161,7 +162,12 @@ def acquire_live(view, planner, context, directory, index):
     if source == 'wide':
         return wide_capture(wide, name, directory)
     if source != 'current':
-        if source in ('survey-a', 'survey-b'):
+        if source == 'adaptive-survey':
+            target = planner.survey_target
+            if role != 'bed' or target is None:
+                raise ValueError('adaptive survey requires a generated bed viewpoint')
+            target.conf = robot.pose().conf
+        elif source in ('survey-a', 'survey-b'):
             if not planner.survey_poses:
                 planner.survey_poses = bed_survey_poses(planner, handeye, robot.pose())
             target = planner.survey_poses[0 if source == 'survey-a' else 1]
@@ -183,7 +189,7 @@ def acquire_live(view, planner, context, directory, index):
             if source not in poses:
                 raise ValueError(f'unknown observation pose: {source}')
             target = run.load_pose(poses, source)
-        bed_survey = role == 'bed' and source in ('survey-a', 'survey-b')
+        bed_survey = role == 'bed' and source in ('survey-a', 'survey-b', 'adaptive-survey')
         reviewed_move(robot, target, planner.box, f'{role} observation', confirm=not bed_survey)
     scan = stable_capture(robot, planner.settings, handeye, name, directory)
     if source != 'current':
@@ -222,7 +228,7 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
     attempts = report['placement_attempts'] = []
     for attempt in range(MAX_CORRECTION_RETRIES + 1):
         name = 'motion' if attempt == 0 else f'motion_retry_{attempt}'
-        event = {'attempt': attempt + 1, 'motion_log': f'{name}.json',
+        event = {'attempt': attempt + 1, 'started_at': time.time(), 'motion_log': f'{name}.json',
                  'pick': asdict(target['pick']), 'place': asdict(target['place'])}
         attempts.append(event)
         report['result'] = 'placing' if attempt == 0 else 'correcting'
@@ -288,7 +294,7 @@ def overlay(scan, planner, directory, index):
     return path.name
 
 
-def discover(planner, views, acquire, directory, limit, report, save, stationary_retry=False):
+def discover(planner, views, acquire, directory, limit, report, save, stationary_retry=False, survey=None):
     remaining = list(views)
     retry = None
     for index in range(limit):
@@ -333,6 +339,36 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
         if view[0] in ('overview', 'bed') and planner.bed_depth_views:
             report['bed_model'] = planner.save_bed_model(directory)
         report['views'].append(event)
+        if survey is not None and view[0] == 'bed':
+            reserve = 0 if survey.goal == 'map' else 2
+            decision = survey.decide(planner, scan, directory/'bed-model.npz',
+                                     limit-index-1-reserve, aimed_wrist_pose)
+            if 'restored_model' in decision:
+                report['bed_model'] = decision.pop('restored_model')
+            if survey.goal in ('session', 'map') and planner.frame is not None and decision['action'] in ('complete', 'stop'):
+                report['survey_checkpoint'] = survey.checkpoint(planner, directory)
+            event['survey_decision'] = decision
+            report['bed_survey'] = decision
+            save()
+            if decision['action'] == 'stop':
+                report.update(result='incomplete bed survey', missing=[decision['reason']])
+                save()
+                return
+            if decision['action'] == 'capture':
+                planner.survey_target = survey.target
+                retry = ('bed', 'adaptive-survey')
+                continue
+            if decision['action'] == 'retry_marker':
+                retry = ('bed', 'current')
+                continue
+            if survey.goal == 'map':
+                report['result'] = 'bed map complete'
+                save()
+                return
+            planner.slots = [(s,z) for s,z in planner.slots
+                             if s['laying_order'] in decision['confirmed_orders']]
+            survey = None
+            continue
         save()
         if planner.target and not any(v[1] in ('survey-a', 'survey-b') for v in remaining):
             break
@@ -369,10 +405,14 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--handeye', type=Path, help='wrist calibration JSON; use the newly solved file for this session')
     parser.add_argument('--wide-calibration', type=Path,
                         help='fixed camera JSON: T_base_cam (R, t_m), lens_fisheye, rgb_lens_info, camera_ip, port_2d, port_3d')
-    parser.add_argument('--max-views', type=int, default=8)
+    parser.add_argument('--bed-survey-goal', choices=('session', 'slot', 'map'), default='session',
+                        help='automatic discovery: survey and reuse the bed, focus on one slot, or map only')
+    parser.add_argument('--bed-coverage', type=float, default=.90,
+                        help='fraction of 10 mm cells to measure for the map goal (default .90)')
+    parser.add_argument('--max-views', type=int, help='total exposure limit (session: 22, map: 20, other: 8)')
     parser.add_argument('--output', type=Path, default=RUNS / 'plan2', help='parent for a new unique run directory')
     if not planning_only:
-        parser.add_argument('--live', action='store_true', help='capture live views; the two generated bed survey moves run automatically')
+        parser.add_argument('--live', action='store_true', help='capture live views; generated bed survey moves run automatically')
         parser.add_argument('--execute', action='store_true', help='supervised live placement with up to three depth-guided corrections')
         parser.add_argument('--inspection-view', default='auto',
                             help='auto aims a close wrist view over the slot; or select a taught pose or current')
@@ -386,13 +426,20 @@ def command(argv=None, planning_only=False):
     a = parser.parse_args(argv)
     live, execute = getattr(a, 'live', False), getattr(a, 'execute', False)
     automatic = not a.view
+    if a.max_views is None:
+        a.max_views = {'session': 22, 'map': 20, 'slot': 8}[a.bed_survey_goal] if automatic else 8
     if automatic:
         if not live:
             parser.error('replay requires --view ROLE=SCAN')
-        if a.max_views < 5:
-            parser.error('automatic discovery needs at least five available views')
-        a.view = [('bed', 'current'), ('bed', 'survey-a'), ('bed', 'survey-b'),
-                  ('pile', a.pile_view)] + [('close', 'candidate')] * (a.max_views - 4)
+        a.view = [('bed', 'current')]
+        if a.bed_survey_goal != 'map':
+            if a.max_views < 4:
+                parser.error('reserve at least two bed and two pile views for automatic placement discovery')
+            a.view += [('pile', a.pile_view)] + [('close', 'candidate')] * (a.max_views - 2)
+    if a.bed_survey_goal == 'map' and (not automatic or execute):
+        parser.error('map survey requires automatic live preview')
+    if not 0 < a.bed_coverage <= 1:
+        parser.error('bed coverage must be greater than zero and at most one')
     method = a.pile_model or ('paired' if automatic else 'geometry')
     policy = a.slot_policy or ('easy' if automatic else 'open')
     if method == 'paired' and any(source == 'wide' for _, source in a.view):
@@ -445,7 +492,7 @@ def command(argv=None, planning_only=False):
             # Fail before moving the arm if the analysis runtime is unavailable.
             from .pile_runtime import open_detector
             detector = open_detector(directory)
-        if automatic and a.pile_view not in poses:
+        if automatic and a.bed_survey_goal != 'map' and a.pile_view not in poses:
             raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
         if live:
@@ -464,7 +511,15 @@ def command(argv=None, planning_only=False):
                     observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
                 return scan
             return load_recording(Path(view[1]), handeye_path, wrist_only=method == 'paired' or view[0] == 'close')
-        discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live)
+        session_identity = [str(handeye_path.resolve()), report['handeye']['sha256'],
+                            planner.layout.get('stones', []), a.marker_xy, a.joint_mm]
+        key = hashlib.sha256(json.dumps(session_identity, sort_keys=True).encode()).hexdigest()
+        report.update(started_at=time.time(), bed_session_key=key)
+        survey = BedSurvey(he, a.bed_survey_goal, a.bed_coverage, session_key=key) if automatic else None
+        discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live, survey=survey)
+        if report['result'] == 'bed map complete':
+            print(f"Bed depth coverage: {report['bed_survey']['measured_percent']}%")
+            return 0
         if not planner.target:
             print(f"Insufficient evidence: {', '.join(report['missing'])}.")
             return 2
@@ -479,7 +534,11 @@ def command(argv=None, planning_only=False):
                 target = close_inspection_pose(planner, he, a.inspection_height_mm)
                 reviewed_move(robot, target, planner.box, 'close empty-slot depth observation')
                 before = stable_capture(robot, settings, he, f'{index:02d}_before_place', directory)
-                selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
+                try:
+                    selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
+                except ValueError:
+                    report['slot_recheck_failed'] = time.time()
+                    raise
             else:
                 selected = choose_inspection_reference(planner, observations, source) if source != 'current' else None
                 if selected is None:

@@ -4,7 +4,7 @@
 
 ### Fresh-session flow
 
-Use the same A3 sheet for wrist calibration and bed location. At each session, fix its active lower-left corner at the bed’s paved plan origin, align its axes and leave it in place; measure the offset if it sits farther in. Recalibrate the mounted wrist first. Automatic Run2 then takes one marker view and two overlapping oblique views, builds the observed bed-height grid, and uses depth to distinguish filled, empty and unresolved slots. It captures a pile overview from a rough viewing pose and generates candidate close views automatically. A matched brick carries its own measured centre, top height, orientation and grip verdict into the planner. The previous standalone replay result for brick #9 is now reproducible through Run2. [Session procedure](run2.md#start-each-fresh-robot-session)
+Use the same A3 sheet for wrist calibration and bed location. At each session, fix its active lower-left corner at the bed’s paved plan origin, align its axes and leave it in place; measure the offset if it sits farther in. Recalibrate the mounted wrist first. Automatic Run2 then takes a marker view, reuses a compatible session map, and chooses additional camera positions and angles from the gaps in measured coverage, builds the observed bed-height grid, and uses depth to distinguish filled, empty and unresolved slots. It captures a pile overview from a rough viewing pose and generates candidate close views automatically. A matched brick carries its own measured centre, top height, orientation and grip verdict into the planner. The previous standalone replay result for brick #9 is now reproducible through Run2. [Session procedure](run2.md#start-each-fresh-robot-session)
 
 ### What stays known and what we measure again
 

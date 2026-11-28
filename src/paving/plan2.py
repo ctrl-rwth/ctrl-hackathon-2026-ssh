@@ -325,9 +325,15 @@ class Planner:
     modeled: list = field(default_factory=list)
     attempted_close: set = field(default_factory=set)
     survey_poses: tuple = ()
+    survey_target: Pose | None = None
     stationary_bed: bool = False
     slot_policy: str = "open"
     bed_depth_views: list = field(default_factory=list)
+
+    def refresh_slots(self):
+        self.slots = bed_slots(self.layout, self.bed_evidence)
+        if self.slot_policy == 'easy':
+            self.slots = easy_slots(self.layout, self.bed_evidence, self.slots)
 
     def record_bed_depth(self, scan):
         """Keep observed geometry from all bed views in this stationary survey."""
@@ -388,9 +394,7 @@ class Planner:
             if self.frame is not None:
                 self.record_bed_depth(scan)
                 self.bed_evidence.update(bed_observations(scan, self.frame, self.layout, self.joint))
-                self.slots = bed_slots(self.layout, self.bed_evidence)
-                if self.slot_policy == 'easy':
-                    self.slots = easy_slots(self.layout, self.bed_evidence, self.slots)
+                self.refresh_slots()
         if role in ('overview', 'pile') and len(scan.B) >= 200:
             # Estimate a search plane from this pile, without a taught pile location.
             z = float(np.percentile(scan.B[:, 2], 85))
