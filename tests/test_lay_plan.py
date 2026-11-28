@@ -4,19 +4,14 @@ Run: .venv/bin/python -m pytest tests/test_lay_plan.py -q
 """
 import json
 import math
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "scripts"))
-import lay_plan  # noqa: E402
-import lay_row  # noqa: E402
-from paving.robot import fake  # noqa: E402
-from paving.robot.base import Pose  # noqa: E402
+from src.paving import plan as lay_plan
+from src.paving import run as lay_row
+from src.paving.robot import fake
+from src.paving.robot.base import Pose
 
 Q = (0.0, 0.7071068, 0.7071068, 0.0)
 CONF = (-1, 0, -2, 0)

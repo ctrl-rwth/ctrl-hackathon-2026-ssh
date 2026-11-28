@@ -13,7 +13,7 @@ Commands run on the laptop in WSL, in `~/paving`. Print this page.
 - [ ] Wrist camera head and cable fixed (the held check uses the wrist camera).
 - [ ] Laptop has the new `rapid/PavingServer.mod` and `paving/robot/rws.py` (handshake fix, faster joint-1 turns).
 - [ ] The old pair of these two files is saved in a separate folder, for the revert.
-- [ ] `python3 -s tests/test_handshake.py` passes.
+- [ ] `python3 -m pytest tests/test_handshake.py` passes from the repository root.
 - [ ] `ROBOT_SIM=1 ROBOT_SIM_SPEED=0 python3 -s scripts/sim_demo.py` runs through with no `STOP` line.
 - [ ] `scripts/lay_row.py` is on the laptop: `python3 -s scripts/lay_row.py -h` prints its options.
 - [ ] Roles agreed: Johan at the laptop, e-stop + checklist, camera. Phone charged, tripod set.

@@ -18,7 +18,7 @@ The setup reflects the team's working decisions, the on-site organizer discussio
 
 ### Camera setup
 
-The **O3R222** is the first choice for GoFa wrist close-ups and depth-based pickup from the uneven stack. The **O3R225** is the wider-view option if the intended capture pose needs more coverage. The **K381790-110** is an option for a fixed-height test once its image feed is verified. Its depth capability, acquisition interface, and mounting pattern are still open. An O3R222 was tested on the wrist. The head moved during wrist rotation, so the camera-to-robot calibration needs to be repeated after the mount is secured. [Calibration evidence](../johan/paving/docs/img/handeye_camera_follows_joint6.png)
+The **O3R222** is the first choice for GoFa wrist close-ups and depth-based pickup from the uneven stack. The **O3R225** is the wider-view option if the intended capture pose needs more coverage. The **K381790-110** is an option for a fixed-height test once its image feed is verified. Its depth capability, acquisition interface, and mounting pattern are still open. The team remounted the wrist O3R222 and saved a camera-to-robot calibration after checking that the mount returned to its starting position. [Calibrated transform](../johan/paving/calibration/handeye.json)
 
 The ifm heads use an **OVP810** vision processing unit, its power supply, and an **E3R100** dual cable per connected head for RGB and depth. [ifm hardware list](https://ifm3d.com/latest/Technology/Hardware/hardware_specifications.html)
 
@@ -43,7 +43,7 @@ When vision is added, use the camera to locate the paving-area reference and con
 
 The first milestone is a repeatable pickup, placement and release on the real bed with the Husky parked. Real block pickup is demonstrated. One slide-in placement jammed and needed manual correction. The straight-down placement and depth check still need hardware verification. [Physical test record](../johan/paving/calibration/grasp.json)
 
-Verify a cycle with taught poses and record it during a supervised lab slot. Then test a second target before using camera-derived poses. Confirm the combined tool and paver load, camera mounting and calibration, and the minimum area or stone count expected by the organizers. [Integration plan](../src/README.md#first-milestone)
+Verify a cycle with taught poses and record it during a supervised lab slot. Then test a second target before using camera-derived poses. Confirm the combined tool and paver load, camera mounting and calibration, and the minimum area or stone count expected by the organizers. [Shared paving program](../src/README.md#first-milestone)
 
 ## Challenge requirements
 
@@ -134,7 +134,7 @@ Vinh confirmed the **ABB GoFa CRB 15000 mounted on the Clearpath Husky A200** in
 ### Mac connection checklist
 
 1. Confirm the approved Ethernet connection and controller account with the lab or on-site operator. Store the login locally in the project's ignored `.env` file.
-2. Run `scripts/status.py` from `johan/paving/` to check whether the Mac can read the controller state and whether the RAPID task is running. This direct Mac connection still needs verification.
+2. Run `python3 scripts/paving.py status` from the repository root to check whether the Mac can read the controller state and whether the RAPID task is running. This direct Mac connection still needs verification.
 3. During a supervised hardware slot, have the on-site operator confirm the loaded module and approve and start any physical motion test. [Controller setup](../johan/paving/README.md)
 
 ### Husky–GoFa starter simulation

@@ -1,0 +1,34 @@
+"""Entry point for the shared paving program."""
+import argparse
+import sys
+
+from . import cli, plan, run, sim_demo
+
+COMMANDS = {
+    "status": (cli.status, "Read the controller state and tool position."),
+    "setup": (cli.setup, "Install, start, or unload the RAPID module."),
+    "positions": (cli.positions, "List, save, or revisit taught poses."),
+    "row": (run.main, "Plan or lay a straight row using taught poses."),
+    "plan": (plan.main, "Use a digital laying plan and a calibrated bed."),
+    "sim-demo": (sim_demo.main, "Rehearse a pick, carry and place offline."),
+}
+
+
+def main(argv=None):
+    arguments = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(description=__doc__)
+    subcommands = parser.add_subparsers(dest="command")
+    for name, (_, help_text) in COMMANDS.items():
+        subcommands.add_parser(name, help=help_text, add_help=False)
+
+    # Each command owns its existing argument parser and help.
+    args = parser.parse_args(arguments[:1])
+    if args.command is None:
+        parser.print_help()
+        return 0
+    command, _ = COMMANDS[args.command]
+    return command(arguments[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

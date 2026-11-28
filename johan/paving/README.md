@@ -6,7 +6,10 @@ overview camera (RealSense D435i), vacuum gripper. The robot lays paving stones 
 
 Hand-in: Sunday 29 Nov 2026, 12:00. Repo, this README, and a demo video (max 2 min) on the real hardware.
 
-## Status (28 Nov 2026)
+The [shared program](../../src/README.md) now lives in `src/`. The commands below remain available as
+compatibility entry points in the full checkout. Use the [root README](../../README.md) for the current workflow.
+
+## Earlier hardware trials (28 Nov 2026)
 
 | Part | State | Detail |
 |---|---|---|
@@ -171,8 +174,8 @@ Guide: [docs/2026-11-28-egm-setup.md](docs/2026-11-28-egm-setup.md).
 
 | Command | What it checks |
 |---|---|
-| `python3 -s tests/test_handshake.py` | Command handshake between the client and PavingServer, against a simulated controller. |
-| `python3 -s -m pytest tests/` | All tests in `tests/`: handshake, EGM driver against the simulated controller, and the others there. |
+| `(cd ../.. && python3 -m pytest tests/test_handshake.py)` | Command handshake between the client and PavingServer, against a simulated controller. |
+| `python3 -s -m pytest tests/` | Experimental EGM tests. Run `python3 -m pytest tests` from the repo root for the shared program. |
 
 ## ROS 2 (Humble)
 

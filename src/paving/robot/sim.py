@@ -4,7 +4,7 @@ The simulator checks the PavingServer workspace box, joint limits (with a 6 deg 
 Cartesian path for MoveL (solved step by step to detect a wrist flip or joint limit). It uses the
 requested TCP speed to estimate travel time.
 
-State lives in a JSON file (default ~/.paving_sim.json), so several processes see the same robot: a script
+State lives in a JSON file (default data/sim/state.json), so several processes see the same robot: a script
 moving it, the ROS bridge publishing /joint_states for RViz, and the scene node drawing the blocks.
 
 Blocks: when the suction switches on and a block top lies under the gripper (within 25 mm in x/y and 8 mm
@@ -25,10 +25,11 @@ from pathlib import Path
 
 import numpy as np
 
+from ..config import DATA
 from .base import Pose, RobotError, RobotState, normalize_move_speed
 from .kinematics import GofaKinematics, _rot
 
-STATE = Path(os.environ.get("PAVING_SIM_STATE", str(Path.home() / ".paving_sim.json")))
+STATE = Path(os.environ.get("PAVING_SIM_STATE", DATA / "sim" / "state.json"))
 BOX = {"x": (-1100.0, 850.0), "y": (-900.0, 400.0), "z": (-300.0, 900.0)}      # live PavingServer box, 28 Nov
 START_JOINTS = [-95.4, 4.5, 59.2, -179.5, 59.5, -88.3]                           # stack_view_high
 BLOCK = (195.0, 95.0, 78.0)
@@ -92,6 +93,7 @@ class SimRobot:
         self.time_scale = time_scale
         self.verbose = verbose
         self.state_file = Path(state_file)
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
         self.rws = _SimRws(self)
         if reset or not self.state_file.exists():
             self._save({"joints": START_JOINTS, "vacuum": False, "blocks": _default_blocks(), "status": "ready",

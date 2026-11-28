@@ -36,6 +36,12 @@ export ROBOT_SIM=0
 export NO_PROXY=127.0.0.1,localhost
 export no_proxy=$NO_PROXY
 
+if [[ -f scripts/paving.py && -d src/paving ]]; then
+    case "$action" in
+        status) exec python3 -s scripts/paving.py status ;;
+        demo) exec python3 -s scripts/paving.py sim-demo --real ;;
+    esac
+fi
 case "$action" in
     status) exec python3 -s scripts/status.py ;;
     demo) exec python3 -s scripts/sim_demo.py --real ;;

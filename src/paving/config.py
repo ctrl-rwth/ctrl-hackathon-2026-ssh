@@ -2,7 +2,13 @@
 import os
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+REPO = Path(__file__).resolve().parents[2]
+DATA = Path(os.environ.get("PAVING_DATA_DIR", REPO / "data"))
+RUNS = Path(os.environ.get("PAVING_RUN_DIR", DATA / "runs"))
+POSITIONS = Path(os.environ.get("PAVING_POSITIONS", DATA / "site" / "positions.json"))
+PLAN = Path(os.environ.get("PAVING_PLAN", DATA / "site" / "paving_plan.json"))
+BED = Path(os.environ.get("PAVING_BED_CONFIG", DATA / "site" / "bed_in_base.json"))
+ENV_FILE = Path(os.environ.get("ROBOT_ENV_FILE", REPO / ".env"))
 
 
 def load_env(path: Path = ENV_FILE) -> dict:

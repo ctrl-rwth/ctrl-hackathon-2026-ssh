@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-URDF = Path(__file__).resolve().parent.parent.parent / "ros" / "description" / "urdf" / "abb_crb15000_10_152.urdf"
+URDF = Path(__file__).resolve().parents[1] / "assets" / "abb_crb15000_10_152.urdf"
 CHAIN = ["joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6", "joint_6-flange", "flange-tool0"]
 
 

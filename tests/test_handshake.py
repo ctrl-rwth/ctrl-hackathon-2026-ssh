@@ -1,16 +1,13 @@
 """Command handshake between ABBRobot._command and PavingServer, against a simulated controller.
 
 The simulator follows rapid/PavingServer.mod: it latches each command when it starts, sets done_id to the id
-it ran, and on a program start reports a pending command as aborted. Run: python3 -s tests/test_handshake.py
+it ran, and on a program start reports a pending command as aborted. Run: python3 -m pytest tests/test_handshake.py
 """
-import sys
 import threading
 import time
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from paving.robot.base import Pose, RobotError  # noqa: E402
-from paving.robot.rws import ABBRobot  # noqa: E402
+from src.paving.robot.base import Pose, RobotError
+from src.paving.robot.rws import ABBRobot
 
 SYM = "/rw/rapid/symbol/RAPID/T_ROB1/PavingServer/"
 

@@ -3,18 +3,13 @@
 Run: .venv/bin/python -m pytest tests/test_lay_row.py -q
 """
 import json
-import sys
 import time
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "scripts"))
-import lay_row  # noqa: E402
-from paving.robot import fake  # noqa: E402
-from paving.robot.base import Pose, RobotError  # noqa: E402
+from src.paving import run as lay_row
+from src.paving.robot import fake
+from src.paving.robot.base import Pose, RobotError
 
 Q_PICK, Q_PLACE = (0.0, 0.7, 0.7, 0.0), (0.0, 1.0, 0.0, 0.0)
 PICK = Pose(-741.7, -335.0, -124.0, Q_PICK, (-2, 0, -3, 0))      # pressed height on the stack (28 Nov)

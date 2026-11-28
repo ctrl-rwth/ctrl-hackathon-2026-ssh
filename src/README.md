@@ -1,13 +1,24 @@
-# Shared code integration plan
+# Shared paving program
 
-The runnable [hackathon project](../johan/paving/README.md) lives in `johan/paving/`. Its installer loads [`PavingServer.mod`](../johan/paving/rapid/PavingServer.mod) onto the GoFa controller. This directory documents the plan for integrating the team’s code.
+Start with [the root README](../README.md) for the commands. The shared program runs independently of the camera experiments and teammate folders.
+
+| Path | Responsibility |
+|---|---|
+| `paving/__main__.py` and `paving/cli.py` | Dispatch commands and handle status, controller setup and taught poses |
+| `paving/run.py` | Execute the taught-row sequence and provide the shared set-down routine |
+| `paving/plan.py` | Convert plan millimetres into robot targets using a site calibration and reuse the same laying sequence |
+| `paving/robot/` | Shared robot types and fake, simulated and real ABB implementations |
+| `paving/sim_demo.py` and `paving/assets/` | Offline rehearsal and the GoFa model used for kinematics |
+| [rapid/PavingServer.mod](rapid/PavingServer.mod) | Single source of the RAPID module that runs on the ABB controller |
+
+The shared entry point is `python3 scripts/paving.py` from the root. Use `row ... --dry-run` to check a taught row and `sim-demo` to rehearse with the Python digital twin. `plan` takes a plan JSON and requires a bed calibration before it can build real targets. [Site data](../data/README.md)
 
 ## First milestone
 
-With the Husky parked, demonstrate a repeatable pickup, placement and release of one real paver at taught poses. Johan has already demonstrated pickup on two blocks. Verify a repeatable placement on the actual bed before adding camera-derived targets or rover repositioning. [Physical test record](../johan/paving/calibration/grasp.json)
+With the Husky parked, verify a repeatable pickup, placement and release on the real bed with taught poses. The on-site operator confirms whether the stone is held and starts physical tests. Use the package’s offline tests for controller protocol and planning checks. [Test record](../johan/paving/calibration/grasp.json)
 
-## Proposed interface
+## Controller setup
 
-Keep the planner independent of the controller. A runner accepts pickup and placement poses in the robot base frame, in millimetres and with a documented orientation convention. It requests one pick-and-place and reports completion, fault or timeout. The adapter uses the existing Python-to-RAPID interface for the GoFa.
+Use a full repo checkout in WSL or on the computer connected to the controller. The `status` subcommand reads the controller state without moving it. The existing controller setup actions are available as `setup install`, `setup start`, and `setup leave`. The installer loads the RAPID file from this directory. Follow the on-site handover procedure for the workspace settings and program pointer. [Hardware checklist](../johan/paving/docs/2026-11-28-robot-slot-checklist.md)
 
-Exercise the sequence offline in the [Python simulator](../johan/paving/docs/2026-11-28-offline-sim.md). The [controller setup](../johan/paving/README.md) covers the physical GoFa. For the initial verification target, record three consecutive cycles with a reset between runs and check the placement and completion result each time.
+The older commands in `johan/paving/scripts/` delegate to the shared code in a full checkout and keep their original local data paths. Use a full checkout on the laptop to run this version. The existing standalone copy is a separate deployment.

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import handeye as h  # noqa: E402
+from paving.run import FIRST_TOUCH_ABOVE_PRESSED, set_down  # noqa: E402
 
 _info = json.loads((ROOT / "calibration" / "o3r_port0_rgb_info.json").read_text())
 _p = _info["intrinsic"]["parameters"]
@@ -100,23 +101,6 @@ def _texture_match(a, b):
     res = cv2.matchTemplate(gb[440:720, 270:790], tpl, cv2.TM_CCOEFF_NORMED)
     _, sc, _, loc = cv2.minMaxLoc(res)
     return loc[0] - 60, loc[1] - 60, round(float(sc), 3)
-
-
-FIRST_TOUCH_ABOVE_PRESSED = 17.0     # mm: a hanging block is seated when the tool is this far above the pressed height
-
-
-def set_down(robot, x, y, touch_z, q, conf):
-    """Gentle set-down of a held block: fast only while clearly in the air, the last 30 mm at 5 mm/s, stop at
-    the height where the block is seated (no pressing), then suction off. On 28 Nov a 30 mm/s approach to
-    14 mm above the pressed height hit the stack with the block and triggered the robot's collision stop."""
-    from paving.robot import Pose
-    seat = touch_z + FIRST_TOUCH_ABOVE_PRESSED
-    if robot.pose().z > seat + 32:
-        robot.move(Pose(x, y, seat + 30, q, conf), speed=30, linear=True)
-    robot.move(Pose(x, y, seat, q, conf), speed=5, linear=True)
-    time.sleep(0.5)
-    robot.vacuum(False)
-    time.sleep(1.0)
 
 
 def attempt(robot, note, shift_board_xy=(0, 0), touch_z=None, lift=40.0, settle=2.5, keep_holding=False):

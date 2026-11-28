@@ -68,8 +68,8 @@ on the host, so you need no GitHub access of your own. Your commits are signed
 `<username> <<username>@ctrlteam.local>` — change it with `git config --global user.name/user.email`.
 
 Your own working space is the folder named after you at the repo root (`/<your-username>/`).
-For the hackathon, run the paving demo from [`johan/paving/`](../johan/paving/README.md).
-See [the integration plan](../src/README.md) and [the team rules](../AGENTS.md).
+Run the paving demo with `python3 scripts/paving.py` from the repo root.
+See [the shared program](../src/README.md) and [the team rules](../AGENTS.md).
 
 ## 3. Host — one-time setup (already done; for re-runs)
 
@@ -155,10 +155,10 @@ the Python process. Use Remote Desktop if you need the RobotStudio window.
    route to each other, such as an accepted Tailscale device share. Confirm the SSH host key with the
    Windows owner, then try `ssh <windows-user>@<windows-host> wsl --list --verbose` from the Mac.
    The helper below uses the default WSL distribution.
-2. **Code and credentials.** Use a Git clone in WSL and sync the selected commit through Git. The current
-   Python entry points are in `johan/paving/`. An existing standalone copy of the paving project also
-   works if it has the same entry points. Keep the virtual controller login in the WSL project's local
-   `.env`. Use [Johan’s PavingServer.mod](../johan/paving/rapid/PavingServer.mod) in the virtual station.
+2. **Code and credentials.** Use a full Git clone in WSL and sync the selected commit. Run the shared
+   entry point from the repository root. The helper also accepts earlier standalone copies with
+   `scripts/status.py` and `scripts/sim_demo.py`. Keep the virtual controller login in the chosen
+   checkout’s local `.env`. Use [PavingServer.mod](../src/rapid/PavingServer.mod) in the virtual station.
 3. **Start the GoFa station.** Open RobotStudio in the Windows desktop, start the GoFa Virtual Controller,
    and identify its HTTPS Robot Web Services port. Follow the
    [virtual controller setup](../johan/paving/docs/2026-11-28-offline-sim.md#level-3-robotstudio-virtual-controller).
@@ -167,8 +167,8 @@ the Python process. Use Remote Desktop if you need the RobotStudio window.
    Check status before starting the simulation demo.
 
    ```sh
-   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh/johan/paving 4443 status
-   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh/johan/paving 4443 demo
+   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh 4443 status
+   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh 4443 demo
    ```
 
 The helper sets the target to `127.0.0.1` with the supplied port, overriding any controller address in the
