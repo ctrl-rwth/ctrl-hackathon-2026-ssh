@@ -59,6 +59,10 @@ Tools (offline on the shared Mac once the shots are saved):
 - **Phase 2.** Plan2 uses Vlad’s digital layout to identify a numbered slot. Live Run2 currently derives the bed pose from the printed ArUco board and uses geometry for pickup. The survey map is evaluated offline. Record which method supplied each target. [Plan2 design](plan2.md) · [Planner implementation](../src/paving/plan2.py)
 - **Phase 3.** Compare Vlad’s learned pickup detector and the geometry method on the same saved pile and close-up wrist scans. Record which candidate was actually tested on hardware. [Comparison procedure](run2.md#vlads-stages-bed-map-and-pickup-by-detection)
 
-## Recorded status on 28 November 2026
+## Field test results
+
+On the shared robot laptop, use the [living field test record](ai/2026-11-28-robot-field-test-record.md) for current Phase 1–5 verdicts, evidence, program changes to make, and the next acceptance checks.
+
+### Earlier wrist-survey checkpoint on 28 November 2026
 
 Phase 1 produced a partial map from three wrist views. PnP localized a fourth survey view with 100 inlier matches. Measured depth covered about 31% of the bed’s 10 mm grid cells. The archived placement-angle image had too few matches. Localization at placement height and accuracy against an independently measured ABB corner remain open. The map report covers Phase 1 only. [Local test report on the shared laptop](../data/runs/phase1-retry-201413-kYVK/pnp-bed/report.json)
