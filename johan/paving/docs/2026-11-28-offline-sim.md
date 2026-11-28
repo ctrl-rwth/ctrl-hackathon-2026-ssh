@@ -4,7 +4,7 @@ Three levels, from fastest to closest to the real robot. A plan should pass each
 
 | Level | What runs | What it catches | Needs |
 |---|---|---|---|
-| 1. Simulator | our Python scripts against `SimRobot` | workspace box, speed caps, joint limits, wrist flips on straight lines, unreachable poses, picking empty air, dropping a block | Python only (Mac or laptop) |
+| 1. Simulator | our Python scripts against `SimRobot` | workspace box, joint limits, wrist flips on straight lines, unreachable poses, picking empty air, dropping a block | Python only (Mac or laptop) |
 | 2. RViz twin | level 1 + ROS bridge + scene in RViz | everything in 1, plus seeing the arm, the stack, the held block and targets move together | ROS 2 in WSL on the laptop |
 | 3. RobotStudio | our scripts + PavingServer.mod on a virtual controller | the real RAPID program: commands, error handling, the controller's own motion planning and collision model | RobotStudio on the Windows laptop |
 
@@ -17,7 +17,7 @@ ROBOT_SIM=1 ROBOT_SIM_SPEED=0 python3 -s scripts/sim_demo.py
 - `ROBOT_SIM=1` makes every `connect()` return the simulated GoFa (`paving/robot/sim.py`), so `pick_tools`, `learn_place`, `nudge` etc. run unchanged. Camera functions do not run in the simulator.
 - `ROBOT_SIM_SPEED=0` = instant, `1` = real time, `0.2` = five times faster.
 - State lives in `~/.paving_sim.json` (`PAVING_SIM_STATE` to change). Delete it to reset the scene to the stack of 28 Nov.
-- Same limits as the real robot: box x −1100..850, y −900..400, z −300..900; 100 mm/s straight, 300 mm/s joint moves; joint limits with a 1° margin; MoveL refuses a joint jump > 20° between 5 mm steps (= wrist flip).
+- Same limits as the real robot: box x −1100..850, y −900..400, z −300..900; joint limits with a 1° margin; MoveL refuses a joint jump > 20° between 5 mm steps (= wrist flip).
 - Blocks: suction on picks a block whose top is under the gripper (25 mm sideways, up to 25 mm pressed); suction off drops it onto what is below and reports a fall.
 
 Found offline already: turning joint 1 by 60° straight from the stack hover ends at y = −908, outside the box — the real robot would refuse the same move. `sim_demo.py` pulls the arm in first.

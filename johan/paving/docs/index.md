@@ -153,7 +153,7 @@ is a small loop:
 
 ```text
 WaitUntil cmd_id <> done_id
-cmd_type 1/2: MoveJ / MoveL to cmd_target, if inside the workspace box, speed capped at 250 mm/s
+cmd_type 1/2: MoveJ / MoveL to cmd_target, if inside the workspace box, using the requested TCP speed
 cmd_type 3/4: set / clear the output in vacuum_signal (ABB_Scalable_IO_0_DO1); Python's vacuum(True) sends 4,
               because the valve is inverted
 done_id := cmd_id, status := 0 ok / -1 refused / -2 error

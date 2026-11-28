@@ -10,7 +10,7 @@ Hand-in: Sunday 29 Nov 2026, 12:00. Repo, this README, and a demo video (max 2 m
 
 | Part | State | Detail |
 |---|---|---|
-| Control chain laptop → controller → arm | **Works** | 20, 100 and 200 mm moves accurate to about 0.2 mm. Workspace box and speed cap are checked on the robot. |
+| Control chain laptop → controller → arm | **Works** | 20, 100 and 200 mm moves accurate to about 0.2 mm. The RAPID module checks the workspace box on the robot. |
 | Vacuum gripper | **Works** | Output is inverted (see Safety). `ABBRobot.vacuum(True)` sends the right value. |
 | Picking a stone from the stack | **Works** | Recipe in `calibration/grasp.json`. Worked on two blocks, held on a lift to 27 cm. |
 | Carrying | **Works** | By turning joint 1 only (`turn_joint1`). |
@@ -34,12 +34,12 @@ camera → vision → plan / state machine → paving.robot (RWS 2.0) → contro
 ```
 
 The PC never moves the arm directly. It writes a target into RAPID variables over Robot Web Services;
-`PavingServer.mod` checks the target against workspace limits, moves at a capped speed, and reports back.
+`PavingServer.mod` checks the target against workspace limits, uses the requested TCP speed, and reports back.
 
 | Limit | Value | Where |
 |---|---|---|
-| Straight moves | max 100 mm/s (80 travel, 20–30 near stones, 5 for the last mm) | `PavingServer.mod`, `rws.py` |
-| Joint moves | max 300 mm/s, 60 °/s | `PavingServer.mod` |
+| TCP travel speed | Set by each move request, with a 1 mm/s minimum | Python caller and `PavingServer.mod` |
+| TCP orientation speed | 30 °/s for Cartesian targets, 60 °/s for joint targets | `PavingServer.mod` |
 | Workspace box | file defaults x −1500..−300, y −800..800, z 50..900 mm | `PavingServer.mod`; change with `ABBRobot.set_limits` |
 
 `connect()` in `paving/robot/` returns one of three robots with the same interface: the real GoFa (`rws.py`),
@@ -150,7 +150,7 @@ Other options (`--per-layer`, `--start`, `--pick-z-offset`, `--carry-z`, ...): `
 
 | Command | What it does | Robot |
 |---|---|---|
-| `ROBOT_SIM=1 python3 -s scripts/sim_demo.py` | Pick, carry, place on the simulated GoFa. Refuses what the real robot refuses (box, speed, joint limits, wrist flips). `ROBOT_SIM_SPEED=0` = instant. | no |
+| `ROBOT_SIM=1 python3 -s scripts/sim_demo.py` | Pick, carry, place on the simulated GoFa. Checks the workspace, joint limits and wrist flips. `ROBOT_SIM_SPEED=0` = instant. | no |
 | `python3 -s scripts/sim_demo.py --real` | The same moves on whatever `.env` points at. Fixed poses, no held check. | moves, vacuum, **does not ask** |
 | `ros/start.sh sim:=true` | RViz with the simulated GoFa and the scene (`ros/scene_markers.py`). | no |
 | `ros/sim_loop.sh` | The twin with the demo looping, for the laptop screen. Paths are fixed to the laptop. | no |

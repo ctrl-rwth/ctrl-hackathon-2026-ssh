@@ -9,7 +9,7 @@ Services    /gofa/vacuum         std_srvs/SetBool            vacuum on / off
             /gofa/start          std_srvs/Trigger            reset the program pointer to PavingMain and start
                                                              (after hand-jogging; avoids the "regain" swing)
 
-Motion stays in the RAPID program PavingServer (workspace box, speed cap). With enable_motion:=false
+PavingServer checks the workspace. This bridge caps its speed at 100 mm/s. With enable_motion:=false
 (the default) goals and vacuum requests are only logged: a dry run.
 
     python3 -s ros/gofa_bridge.py --ros-args -p fake:=true

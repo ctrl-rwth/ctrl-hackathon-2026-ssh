@@ -1,8 +1,8 @@
 """Simulated GoFa for offline work (28 Nov): same interface as ABBRobot, real kinematics, scene with blocks.
 
-Everything the real robot checks is checked here too: the PavingServer workspace box, the speed caps
-(100 mm/s straight, 300 mm/s joint moves), the joint limits (with the 6 deg margin our scripts use), and a
-straight line in Cartesian space for MoveL (solved step by step, so a wrist flip or a joint stop shows up).
+The simulator checks the PavingServer workspace box, joint limits (with a 6 deg margin), and the
+Cartesian path for MoveL (solved step by step to detect a wrist flip or joint limit). It uses the
+requested TCP speed to estimate travel time.
 
 State lives in a JSON file (default ~/.paving_sim.json), so several processes see the same robot: a script
 moving it, the ROS bridge publishing /joint_states for RViz, and the scene node drawing the blocks.
@@ -25,12 +25,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .base import Pose, RobotError, RobotState
+from .base import Pose, RobotError, RobotState, normalize_move_speed
 from .kinematics import GofaKinematics, _rot
 
 STATE = Path(os.environ.get("PAVING_SIM_STATE", str(Path.home() / ".paving_sim.json")))
 BOX = {"x": (-1100.0, 850.0), "y": (-900.0, 400.0), "z": (-300.0, 900.0)}      # live PavingServer box, 28 Nov
-MAX_SPEED, MAX_SPEED_JOINT = 100.0, 300.0
 START_JOINTS = [-95.4, 4.5, 59.2, -179.5, 59.5, -88.3]                           # stack_view_high
 BLOCK = (195.0, 95.0, 78.0)
 GROUND_Z = -355.0          # sand: bed seat tool z -277 minus one block height (28 Nov measurement)
@@ -174,7 +173,7 @@ class SimRobot:
                 "done_id": str(s.get("cmd_id", 0)), "spd": "[50,30,5000,1000]"}.get(name, "0")
 
     def move(self, target: Pose, speed: float = 50.0, linear: bool = True, timeout: float = 60.0) -> None:
-        speed = max(1.0, min(speed, MAX_SPEED))
+        speed = normalize_move_speed(speed)
         t1 = np.array([target.x, target.y, target.z])
         self._check_box(t1)
         q0 = np.array(self.joints())
@@ -200,7 +199,7 @@ class SimRobot:
                   f"{t1[2]:.0f}) at {speed:g} mm/s, {dist:.0f} mm")
 
     def move_joints(self, joints_deg: list, speed: float = 50.0, timeout: float = 90.0) -> None:
-        speed = max(1.0, min(speed, MAX_SPEED_JOINT))
+        speed = normalize_move_speed(speed)
         q1 = np.array(joints_deg, float)
         self._check_joints(q1)
         _, t1 = self.fk(q1)

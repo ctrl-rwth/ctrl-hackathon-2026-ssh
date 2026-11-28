@@ -20,7 +20,7 @@ Our robot: ABB GoFa **CRB 15000-10/1.52**, OmniCore C30, RobotWare 7.21.6. Check
 | [TW-Robotics/ABB_Gofa_ROS2_TW](https://github.com/TW-Robotics/ABB_Gofa_ROS2_TW) | Complete GoFa workspace (abb_ros2 + libegm/librws + `abb_crb15000_support` + MoveIt config), tested on **Jazzy** with `rws_port:=443` | Closest to "GoFa on ROS 2 with MoveIt"; models are 5/0.95 and 12/1.27, not ours; no licence file |
 | [roboticslab-uc3m/abb_egm_driver](https://github.com/roboticslab-uc3m/abb_egm_driver) | Pure-Python ROS 2 EGM driver for RobotWare 7 / OmniCore, with RAPID templates; topics `/state/joint`, `/state/pose`, `/command/pose`, trajectory actions | Lightest EGM route (`pip install ABBRobotEGM`); LGPL-2.1; updated 26 Nov 2026 |
 | [augmentedfabricationlab/crb15000_fabrication_control](https://github.com/augmentedfabricationlab/crb15000_fabrication_control) | URDF, SRDF and meshes for **CRB 15000-10/1.52** (MIT) | The robot model we need for tf / RViz / MoveIt |
-| Ours: `paving/robot/rws.py` + `rapid/PavingServer.mod` | RWS 2.0 client + RAPID command server | Works today, 0.2 mm repeat accuracy, workspace box and speed cap on the robot |
+| Ours: `paving/robot/rws.py` + `rapid/PavingServer.mod` | RWS 2.0 client + RAPID command server | Works today, 0.2 mm repeat accuracy, workspace box on the robot |
 
 ## What EGM needs on our setup (routes B and C)
 
@@ -28,7 +28,7 @@ Our robot: ABB GoFa **CRB 15000-10/1.52**, OmniCore C30, RobotWare 7.21.6. Check
 2. A RAPID EGM program in `T_ROB1` (`EGMSetupUC` / `EGMActJoint` / `EGMRunJoint`), running in AUTO.
 3. UDP from the controller into the ROS PC. On our laptop that is WSL behind the Windows firewall (mirrored networking): an inbound rule is needed; untested.
 4. Laptop ROS 2 Humble currently lacks `colcon`, `xacro`, `ros2_control`, MoveIt and any `ros-humble-abb-*` packages.
-5. With EGM the PC streams joint positions itself: our workspace box and speed cap in `PavingServer` do not apply. Safety then rests on SafeMove and on the ROS side.
+5. With EGM the PC streams joint positions itself: our workspace box in `PavingServer` does not apply. Safety then rests on SafeMove and on the ROS side.
 
 ## Routes
 

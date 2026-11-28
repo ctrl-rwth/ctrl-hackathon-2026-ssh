@@ -1,5 +1,6 @@
 """What every robot (real GoFa, fake) offers to the rest of the program."""
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Protocol
 
 
@@ -30,6 +31,13 @@ class RobotState:
 
 class RobotError(RuntimeError):
     """A command was refused or failed on the robot."""
+
+
+def normalize_move_speed(speed: float) -> float:
+    """Validate the requested TCP speed in mm/s and apply the controller's minimum."""
+    if not isfinite(speed):
+        raise ValueError("move speed must be finite")
+    return max(1.0, speed)
 
 
 class Robot(Protocol):

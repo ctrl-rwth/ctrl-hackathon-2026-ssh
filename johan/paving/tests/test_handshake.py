@@ -79,9 +79,7 @@ class SimController:
     def post(self, path, data=None):
         if path.startswith(SYM):
             name, val = path[len(SYM):].split("/")[0], data["value"]
-            self.v[name] = int(val) if name == "cmd_id" else val if name.startswith("cmd_t") else self.v.get(name)
-            if name == "cmd_type":
-                self.v[name] = int(val)
+            self.v[name] = int(val) if name in ("cmd_id", "cmd_type") else val
         elif path == "/rw/rapid/execution/stop":
             self.stops += 1
             self.running = False
@@ -117,6 +115,16 @@ def test_normal_move_and_vacuum():
     r.move(Pose(10, 0, 0), speed=50)
     r.vacuum(True)
     assert sim.v["done_id"] == sim.v["cmd_id"] == 2 and sim.v["status"] == 0
+
+
+def test_move_requests_preserve_the_requested_speed():
+    sim = SimController()
+    r = robot(sim)
+    r.move(Pose(10, 0, 0), speed=125)
+    assert sim.v["cmd_speed"] == "125"
+
+    r.move_joints([0, 0, 0, 0, 30, 0], speed=350)
+    assert sim.v["cmd_speed"] == "350"
 
 
 def test_rejection_is_an_error():

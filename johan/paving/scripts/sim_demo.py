@@ -5,8 +5,7 @@
     python3 -s scripts/sim_demo.py --real                       same moves on whatever .env points at (RobotStudio VC or robot!)
 
 The poses are the ones that worked on 28 Nov (left stack block, laying front view pose). Every step prints what
-the robot would do; the simulator refuses exactly what PavingServer refuses (box, speed) plus joint limits and
-wrist flips on straight lines, so a plan that passes here should not stop on the real robot for those reasons.
+the robot would do. The simulator checks the workspace box, joint limits and wrist flips on straight lines.
 """
 import argparse
 import json

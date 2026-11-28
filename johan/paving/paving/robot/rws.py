@@ -13,13 +13,11 @@ import requests
 import urllib3
 from requests.adapters import HTTPAdapter
 
-from .base import Pose, RobotError, RobotState
+from .base import Pose, RobotError, RobotState, normalize_move_speed
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)  # the controller uses a self-signed certificate
 
 ACCEPT = "application/hal+json;v=2.0"
-MAX_SPEED = 100.0  # mm/s; PavingServer caps at the same value. 80 for travel, 20-30 near stones (28 Nov).
-MAX_SPEED_JOINT = 300.0  # mm/s for joint moves (joint 1 turns); PavingServer max_speed_j
 FORM = "application/x-www-form-urlencoded;v=2.0"
 
 
@@ -140,15 +138,15 @@ class ABBRobot:
     # ---- commands
     def move(self, target: Pose, speed: float = 50.0, linear: bool = True, timeout: float = 60.0) -> None:
         """timeout is a minimum: a long or slow move (low FlexPendant run speed) gets as long as it needs."""
-        speed = min(speed, MAX_SPEED)
+        speed = normalize_move_speed(speed)
         here = self.pose()
         dist = ((target.x - here.x) ** 2 + (target.y - here.y) ** 2 + (target.z - here.z) ** 2) ** 0.5
         timeout = max(timeout, self._expected_s(dist, speed))
         self._command(2 if linear else 1, timeout, cmd_target=to_robtarget(target), cmd_speed=f"{speed:g}")
 
     def move_joints(self, joints_deg: list, speed: float = 50.0, timeout: float = 90.0) -> None:
-        """Move to joint angles (degrees). Joint moves may be faster than straight moves (MAX_SPEED_JOINT)."""
-        speed = min(speed, MAX_SPEED_JOINT)
+        """Move to joint angles (degrees) at the requested TCP speed in mm/s."""
+        speed = normalize_move_speed(speed)
         j = ",".join(f"{a:.3f}" for a in joints_deg)
         self._command(5, timeout, cmd_joints=f"[[{j}],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]]", cmd_speed=f"{speed:g}")
 

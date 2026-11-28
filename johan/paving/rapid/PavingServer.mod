@@ -36,11 +36,8 @@ MODULE PavingServer
     PERS num lim_zmin := 50;
     PERS num lim_zmax := 900;
 
-    ! 28 Nov: user first found 100 mm/s too fast, then 50 too slow; 80 for travel, cap 100.
-    CONST num max_speed := 100;
+    ! The caller selects the TCP speed for each move. These constants set the orientation speeds.
     CONST num max_rot := 30;
-    ! Joint moves (joint 1 turns between stack and bed) may go faster: base rotation is stable (user, 28 Nov).
-    CONST num max_speed_j := 300;
     CONST num max_rot_j := 60;
 
     VAR speeddata spd := [50,30,5000,1000];
@@ -97,7 +94,6 @@ MODULE PavingServer
             RETURN;
         ENDIF
         spd.v_tcp := my_speed;
-        IF spd.v_tcp > max_speed spd.v_tcp := max_speed;
         IF spd.v_tcp < 1 spd.v_tcp := 1;
         ! an interrupted DoMoveJoints leaves the faster rotation speed behind: set it here every time
         spd.v_ori := max_rot;
@@ -124,7 +120,6 @@ MODULE PavingServer
             RETURN;
         ENDIF
         spd.v_tcp := my_speed;
-        IF spd.v_tcp > max_speed_j spd.v_tcp := max_speed_j;
         IF spd.v_tcp < 1 spd.v_tcp := 1;
         spd.v_ori := max_rot_j;
         MoveAbsJ my_joints, spd, fine, tool0\WObj:=wobj0;
