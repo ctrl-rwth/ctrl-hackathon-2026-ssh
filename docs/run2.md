@@ -2,6 +2,38 @@
 
 **28 November 2026.** Use this runbook to test the [camera-guided paving plan](plan2.md). The recorded-scan commands below work in the shared checkout today. The shared launcher now exposes `plan2` for recorded views and `run2` for replay, supervised live camera discovery and one optional placement. The physical procedure below still needs commissioning on the robot.
 
+### Timed arm slot — 30-minute field card
+
+**Goal:** film one identifiable stone going from an observed pile position to a planned slot, then measure the placement. Keep the Husky parked for the first cycle. Put the operator on the robot terminal, a second person on the recorder and gauges, and a third on continuous video if available.
+
+**Before the slot, on the robot-connected laptop:** use the Python environment that will run the camera. Print and measure the marker, identify its actual bed coordinates, charge the video camera, and lay out gauges for joint width and height step. Agree on acceptable center, angle, joint and height errors. Select known, reachable observation poses and identify one valid taught pickup and drop for independent fallback tests in the same parking position. Mark or photograph one reference paver and one open slot. Keep the measurements used to score the predictions separate from the planner inputs.
+
+From the checkout root, prepare once. The helper asks for the measured marker coordinates and agreed limits. Use a new folder for each session; the slot clock starts only with `start`. The same commands work on the shared Mac for rehearsal. Run `prepare` again in a new folder on the robot laptop so its interpreter and paths are correct.
+
+```sh
+python3 nick/robot_slot.py prepare data/runs/arm-slot-01 --minutes 30
+python3 nick/robot_slot.py check data/runs/arm-slot-01
+```
+
+**At handover:** recorder terminal runs the first command below. Operator terminal opens the generated card with the second and runs commands individually. The card includes read-only controller status, supervised camera preview and a separately confirmed physical cycle. A preview can move the wrist. The full cycle takes fresh observations, so select the same marked stone and slot or record any change. Review the robot state and path with the on-site operator. Start video before pickup and leave it running through inspection.
+
+```sh
+python3 nick/robot_slot.py start data/runs/arm-slot-01
+cat data/runs/arm-slot-01/commands.txt
+```
+
+| Elapsed | Test | Pass evidence | If blocked or out of time |
+|---|---|---|---|
+| 0–6 min | Perception. Capture the marker, intended stone and empty slot with RGB, depth and camera pose. | Save an overlay and compare predicted center, angle and height to independent references in the same frame. Record errors for both pickup and destination. | Save the raw views and discrepancy. Use an independently verified reference for a downstream test. Diagnose the transform offline. |
+| 6–9 min | Planning. Preview one numbered slot and its pickup. | Operator identifies the same stone and slot, confirms physical fit and reviews the complete approach, carry and withdrawal. Save the order, target poses and report. | Save the refusal or implausible plan. Only proceed with a separately verified target and an operator-reviewed path. |
+| 9–16 min | Pickup. Run the supervised cycle or an approved taught-pose pickup. Observe the cups before contact and film the check lift. | Intended stone is held; record any sideways or angular offset on the gripper and the source of the pickup coordinate. | On a missed grip, end the attempt using the existing runner. Preserve the frame. Use a proven pickup for the independent placement test if available. |
+| 16–25 min | Placement. Continue the same cycle with the same held stone. | After release and withdrawal, film the stone and neighbors. Gauge both ends of the joint and the signed height step. Record all three values, the order and any manual correction. | If placement is poor, preserve the before/after pair and gauge readings before intervention. A hand-corrected stone is an assisted result. |
+| 25–30 min | Repeat and film. | A second uninterrupted cycle, with provenance and measured result. Move the pile only after the first cycle passes and time permits. | Prioritize saving the first cycle, inspection images and video over starting a cycle that cannot finish. |
+
+Timeboxes are planning checkpoints, not pauses in the robot sequence. The operator handles the held-check and release in the robot terminal. The recorder logs milestones in parallel. Use camera, operator/taught or mixed as the coordinate source so a fallback success remains distinguishable from an end-to-end camera success. Reparking invalidates previously verified base-relative targets. For a shortened slot, set the actual minutes at preparation; preserve time to measure the first placement before attempting a repeat.
+
+**Before giving the arm back:** run `python3 nick/robot_slot.py status data/runs/arm-slot-01`, note the video filename, and confirm the files open. The session folder contains the stage record, preview/cycle reports, raw scans and overlays for the runs that were executed. To resume an interrupted recorder, repeat `start` on the same folder. Transfer the evidence folder and video from the robot laptop to the shared checkout before leaving.
+
 ### Run the camera-guided planner
 
 From the repository root, replay the two existing pile scans. Use the verified marker coordinates and joint requirement for a real scene. The example values below exercise the pile-only recording.
