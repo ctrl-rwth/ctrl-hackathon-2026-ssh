@@ -10,18 +10,19 @@ import select
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = (
-    ('Perception', 6, 'Identify brick + slot. Compare camera and independent XYZ/yaw; save RGB, depth and pose.'),
-    ('Planning', 3, 'Point to both targets. Check slot fit, approach, workspace and full carry path. Save overlay/order.'),
-    ('Pickup', 7, 'Observe cup landing and housing clearance. Confirm intended stone held; record shift/rotation.'),
+    ('Perception', 6, 'Capture 3–5 stationary wrist views across the bed. Include purple edges, laid stones and manhole. Record one independent reference.'),
+    ('Planning', 3, 'Save Run2 preview and pile/close scan names. Identify the same marked stone and slot, check fit and review the whole path.'),
+    ('Pickup', 7, 'Watch both cups and housing on the marked stone. Film the check lift. Record grip shift and any measured calibration values.'),
     ('Placement', 9, 'Film set-down and withdrawal. Gauge joint at both ends and height step; save before/after.'),
     ('Repeat', 5, 'Film a second uninterrupted cycle. Record what moved or was retaught and save the video.'),
 )
 OUTCOMES = {'p': 'pass', 'f': 'fail', 'i': 'inconclusive', 's': 'skipped'}
-SOURCES = {'c': 'camera', 'o': 'operator/taught', 'm': 'mixed', 'u': 'unknown'}
+SOURCES = {'c': 'Run2 camera', 'v': 'Vlad detector', 'o': 'operator/taught', 'm': 'mixed', 'u': 'unknown'}
 
 
 def save(folder, state):
@@ -40,10 +41,13 @@ def writer(folder):
         yield
 
 
-def numbers(prompt, count):
+def numbers(prompt, count, optional=False):
     while True:
         try:
-            values = list(map(float, input(prompt + ' > ').split()))
+            raw = input(prompt + ' > ').split()
+            if optional and not raw:
+                return None
+            values = list(map(float, raw))
             if len(values) == count and all(map(math.isfinite, values)):
                 return values
         except ValueError:
@@ -84,11 +88,66 @@ def command_card(folder, s):
                '--view', 'pile=' + s['pile_view'], '--view', 'close=candidate', '--max-views', '8']
     lines = [
         ('Read controller state', ['status']),
+        ('Bed evidence: operator positions the empty wrist, waits for it to settle, then presses Enter. q finishes.',
+         ['capture', '-i', '--label', 'bed', '--session', str(folder/'wrist-bed')]),
         ('Camera preview: observation moves ask for operator review', options + ['--output', str(folder/'preview')]),
         ('Supervised full cycle: fresh discovery, pickup, placement and inspection',
          options + ['--execute', '--inspection-view', s['inspection_view'], '--output', str(folder/'cycles')]),
     ]
-    return '\n\n'.join(f'# {title}\n{shlex.join(base + args)}' for title, args in lines) + '\n'
+    card = [f'# {title}\n{shlex.join(base + args)}' for title, args in lines]
+    mac_python = str(ROOT / 'vlad/.venv/bin/python')
+    map_cmd = ['env', 'HF_HUB_OFFLINE=1', mac_python, str(ROOT/'vlad/bed_localization/bed_from_arm.py'),
+               str(folder/'wrist-bed'), '--out', str(folder/'bed-map')]
+    card.append('# Offline on the shared Mac after capture. Inspect projections and edge support.\n' + shlex.join(map_cmd))
+    replay = [mac_python, str(ROOT/'nick/robot_slot.py'), 'compare-pick', str(folder)]
+    card.append('# Offline on the Mac. Replace BOTH example paths with matching wrist scans from one preview.\n'
+                + shlex.join(replay + ['--far', 'PATH/NN_pile.npz', '--close', 'PATH/NN_close.npz']))
+    return '\n\n'.join(card) + '\n'
+
+
+def compare_pick(folder, far, close):
+    """Run both offline readers on the same recorded wrist images and depth."""
+    handeye = ROOT / 'johan/paving/calibration/handeye.json'  # fixed in Vlad's reader
+    calibration = json.loads(handeye.read_text())
+    far, close = far.resolve(), close.resolve()
+    if far == close:
+        raise ValueError('select separate far and close observations')
+    for scan in (far, close):
+        if scan.suffix != '.npz' or not scan.is_file() or not scan.with_suffix('.png').is_file():
+            raise ValueError(f'expected a saved wrist .npz and matching .png at {scan}')
+        sidecar = scan.with_suffix('.camera.json')
+        if sidecar.is_file():
+            record = json.loads(sidecar.read_text())
+            if record.get('camera') != 'wrist' or any(
+                record.get('calibration', {}).get(k) != calibration[k] for k in ('T_tool0_cam', 'lens_fisheye')
+            ):
+                raise ValueError(f'{sidecar} does not match the wrist calibration used by the detector')
+    weights = ROOT / 'data/vlad-blocks-dataset/weights/sam2.1_b.pt'
+    if not weights.is_file():
+        raise ValueError(f'offline detector requires local weights at {weights}')
+    out = Path(tempfile.mkdtemp(prefix='pick-comparison-', dir=folder))
+    commands = {
+        'geometry': [str(ROOT/'scripts/stack.py'), 'find', '--far', str(far), '--close', str(close),
+                     '--handeye', str(handeye)],
+        'detector': [str(ROOT/'vlad/block_detection/pick_pipeline.py'), '--far', str(far.with_suffix('')),
+                     '--close', str(close.with_suffix('')), '--out', str(out/'detector')],
+    }
+    failures = []
+    for name, args in commands.items():
+        path = out / f'{name}.txt'
+        print(f'{name} replay log: {path}', flush=True)
+        with path.open('w') as log:
+            cmd = [sys.executable, *args]
+            print(shlex.join(cmd), file=log, flush=True)
+            result = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HF_HUB_OFFLINE='1'),
+                                    stdout=log, stderr=subprocess.STDOUT)
+            print(f'\nExit code {result.returncode}', file=log)
+        print(f'{name} exited {result.returncode}')
+        if result.returncode:
+            failures.append(name)
+    if failures:
+        print('Review the logs for a grip rejection or runtime error.')
+    return 2 if failures else 0
 
 
 def check(s):
@@ -136,6 +195,12 @@ def status(folder, s):
         print(f'{r["stage"]:<10} {r["outcome"]:<12} {r["source"]:<15} {r["note"]}')
         if 'gauge_mm' in r:
             print('  gauge mm (joint A, joint B, signed step):', *r['gauge_mm'])
+        if 'reference_z_mm' in r:
+            print('  same-stone Z mm (camera layer top, pressed flange):', *r['reference_z_mm'])
+        if 'cup_offset_mm' in r:
+            print('  measured cup offset mm (across, along):', *r['cup_offset_mm'])
+    for path in sorted(folder.glob('bed-map/bed_in_base.json')) + sorted(folder.glob('pick-comparison-*')):
+        print(f'  offline evidence: {path}')
     for kind in ('preview', 'cycles'):
         for path in sorted((folder/kind).glob('*/report.json')):
             report = json.loads(path.read_text())
@@ -167,8 +232,16 @@ def record(folder, s):
         source = ''
         if result != 'skipped':
             while source not in SOURCES:
-                source = input('Target source: [c]amera / [o]perator or taught / [m]ixed / [u]nknown > ').strip().lower()
+                source = input('Target used: [c] Run2 camera / [v] Vlad detector / [o] taught / [m] mixed / [u] unknown > ').strip().lower()
         row = dict(stage=title, outcome=result, source=SOURCES.get(source, 'n/a'))
+        if title == 'Pickup' and result != 'skipped':
+            for key, prompt in (
+                ('reference_z_mm', 'Same stone: camera layer-top Z and PRESSED flange Z in base mm'),
+                ('cup_offset_mm', 'Measured flange-to-cup-midpoint offset ACROSS and ALONG in mm'),
+            ):
+                values = numbers(prompt + ' (Enter if unmeasured)', 2, optional=True)
+                if values is not None:
+                    row[key] = values
         if title == 'Placement' and result != 'skipped':
             while True:
                 gauge = input('Gauge mm: joint end A, end B, signed height step (space-separated; Enter if unmeasured) > ')
@@ -201,7 +274,7 @@ def record(folder, s):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for action in ('prepare', 'check', 'start', 'status'):
+    for action in ('prepare', 'check', 'start', 'status', 'card', 'compare-pick'):
         p = sub.add_parser(action)
         p.add_argument('folder', type=Path)
         if action == 'prepare':
@@ -209,6 +282,9 @@ def main():
             p.add_argument('--bed-view', default='board_view')
             p.add_argument('--pile-view', default='stack_view_high')
             p.add_argument('--inspection-view', default='auto')
+        if action == 'compare-pick':
+            p.add_argument('--far', type=Path, required=True)
+            p.add_argument('--close', type=Path, required=True)
     a = parser.parse_args()
     a.folder = a.folder.resolve()
     try:
@@ -219,6 +295,11 @@ def main():
                 record(a.folder, json.loads((a.folder/'session.json').read_text()))
             return 0
         s = json.loads((a.folder/'session.json').read_text())
+        if a.action == 'card':
+            print(command_card(a.folder, s), end='')
+            return 0
+        if a.action == 'compare-pick':
+            return compare_pick(a.folder, a.far, a.close)
         if a.action == 'check':
             return check(s)
         status(a.folder, s)
