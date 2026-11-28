@@ -17,6 +17,7 @@ Step 2, lay:
     python3 scripts/paving.py plan lay row_pick --orders 13-15 --pick-dir-xy 0 -1               fake robot
     python3 scripts/paving.py plan lay row_pick --orders 13-15 --pick-dir-xy 0 -1 --sim         simulator
     python3 scripts/paving.py plan lay row_pick --orders 13-15 --pick-dir-xy 0 -1 --real        asks before every stone
+    python3 scripts/paving.py plan lay row_pick --bed-observation path/to/bed-result.json --dry-run
 
     python3 scripts/paving.py plan list --orders 1-20       show plan stones and their robot targets, moves nothing
 
@@ -75,6 +76,59 @@ def select(plan: dict, orders: list, squares=False) -> tuple:
         else:
             stones.append(s)
     return stones, notes
+
+
+def grid_bounds(stone: dict) -> tuple:
+    x, y, width, height = (stone[key] for key in ("cx0", "cy0", "wc", "hc"))
+    if any(type(value) is not int for value in (x, y, width, height)) or min(width, height) < 1:
+        raise ValueError("Local selection requires integer plan grid footprints with positive dimensions.")
+    return x, y, x + width, y + height
+
+
+def share_edge(first: tuple, second: tuple) -> bool:
+    ax0, ay0, ax1, ay1 = first
+    bx0, by0, bx1, by1 = second
+    return (
+        (ax1 == bx0 or bx1 == ax0) and max(ay0, by0) < min(ay1, by1)
+    ) or (
+        (ay1 == by0 or by1 == ay0) and max(ax0, bx0) < min(ax1, bx1)
+    )
+
+
+def local_candidates(plan: dict, observation: dict, squares=False) -> list:
+    """Find observed empty slots sharing an edge with an observed laid stone."""
+    bed = observation.get("bed", observation)
+    if bed.get("frame") != "vlad_bed_mm":
+        raise ValueError("The bed observation must use the vlad_bed_mm plan frame.")
+    if bed.get("layout_check", {}).get("state") == "mismatch":
+        raise ValueError("The observed laid stones disagree with the plan. Register a matching bed image first.")
+
+    seen = set()
+    empty, filled = [], []
+    for slot in bed["slots"]:
+        order = slot["laying_order"]
+        if order in seen:
+            raise ValueError(f"Duplicate stone order {order} in the bed observation.")
+        seen.add(order)
+        state = slot["state"]
+        if state in ("unknown", "excluded"):
+            continue
+        if state not in ("empty", "filled"):
+            raise ValueError(f"Unknown observation state for order {order}: {state!r}.")
+        stone = plan["by_order"].get(order)
+        if stone is None or any(slot[key] != stone[key] for key in ("type", "x_mm", "y_mm", "angle_deg")):
+            raise ValueError(f"Observed order {order} does not match the selected plan. Regenerate the observation.")
+        if stone.get("ellipse_status", "lay") != "lay":
+            continue
+        if state == "filled":
+            filled.append(grid_bounds(stone))
+        elif stone["type"] == "rectangular" or squares:
+            empty.append((stone, grid_bounds(stone)))
+
+    return sorted(
+        (stone for stone, bounds in empty if any(share_edge(bounds, anchor) for anchor in filled)),
+        key=lambda stone: stone["laying_order"],
+    )
 
 
 # ---- bed in the robot base frame
@@ -180,7 +234,10 @@ def main(argv=None) -> int:
     ls.add_argument("--orders", required=True)
     ly = sub.add_parser("lay", help="pick from the stack and lay the chosen plan stones")
     ly.add_argument("pick", help="positions.json name: tool pose PRESSED on the first stack stone")
-    ly.add_argument("--orders", required=True, help='plan laying_order numbers, e.g. "13-15" or "13,14,20"')
+    selection = ly.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--orders", help='plan laying_order numbers, e.g. "13-15" or "13,14,20"')
+    selection.add_argument("--bed-observation", type=Path,
+                           help="offline only: select one empty slot next to a laid stone from camera-result JSON")
     ly.add_argument("--squares", action="store_true", help="include square stones (pick side must then hold squares)")
     ly.add_argument("--pick-dir"), ly.add_argument("--pick-dir-xy", nargs=2, type=float, metavar=("DX", "DY"))
     ly.add_argument("--pick-pitch", type=float, default=198.0)
@@ -194,6 +251,9 @@ def main(argv=None) -> int:
     ly.add_argument("--held-check", choices=["ask", "auto"])
     ly.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    observation_path = getattr(a, "bed_observation", None)
+    if observation_path and a.real:
+        ap.error("--bed-observation uses saved camera results. Use --dry-run, --sim, or the fake robot.")
 
     plan = load_plan(a.plan)
     store = json.loads(a.positions.read_text()) if a.positions.exists() else {}
@@ -217,11 +277,20 @@ def main(argv=None) -> int:
         return 0
 
     if not a.bed.exists():
-        raise SystemExit(f"{a.bed} missing: run 'lay_plan.py calibrate' first (see the docstring)")
+        raise SystemExit(f"{a.bed} missing: run 'python3 scripts/paving.py plan calibrate' first")
     bed = json.loads(a.bed.read_text())
-    stones, notes = select(plan, parse_orders(a.orders), getattr(a, "squares", True))
-    for nt in notes:
-        print("note:", nt)
+    if observation_path:
+        try:
+            stones = local_candidates(plan, json.loads(observation_path.read_text()), a.squares)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+            ap.error(f"Invalid bed observation or plan geometry: {exc}")
+        if not stones:
+            print("No visible empty slot shares an edge with a visible laid stone.")
+            return 1
+    else:
+        stones, notes = select(plan, parse_orders(a.orders), getattr(a, "squares", True))
+        for note in notes:
+            print("note:", note)
     for w in warnings(plan, bed):
         print("WARNING:", w)
 
@@ -243,8 +312,26 @@ def main(argv=None) -> int:
     pick_dir = (lay_row.direction(pick, toward=load_pose(store, a.pick_dir)) if a.pick_dir else
                 lay_row.direction(pick, xy=a.pick_dir_xy) if a.pick_dir_xy else (0.0, 0.0))
     recipe = Recipe(carry_speed=a.carry_speed)
-    targets = build(stones, bed, pick, pick_dir, a.pick_pitch, a.per_layer, lay_row.STONE[2], a.start_layer,
-                    a.start_column, a.carry_z, a.clear)
+
+    def targets_for(selected):
+        return build(selected, bed, pick, pick_dir, a.pick_pitch, a.per_layer, lay_row.STONE[2], a.start_layer,
+                     a.start_column, a.carry_z, a.clear)
+
+    if observation_path:
+        box = LAST_REAL_BOX
+        if a.sim and not a.dry_run:
+            from .robot.sim import BOX
+            box = BOX
+        for stone in stones:
+            targets = targets_for([stone])
+            if not check_plan(targets, box, recipe):
+                print(f"Selected order {stone['laying_order']} from the visible patch.")
+                break
+        else:
+            print("No visible empty slot beside a laid stone passed the workspace and carry-height checks.")
+            return 1
+    else:
+        targets = targets_for(stones)
     kind = "real" if a.real else "sim" if a.sim else "fake"
     print(f"robot: {kind} | plan {a.plan.name}, {len(targets)} stones (plan orders {[t['stone'] for t in targets]})")
     print_plan(targets, recipe)
@@ -270,8 +357,10 @@ def main(argv=None) -> int:
         held = lay_row.held_ask if (a.held_check or ("ask" if a.real else "auto")) == "ask" else lay_row.held_auto
         confirm = (lambda text: input(text).strip().lower() == "y") if a.real else None
         log_path = LOG_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
-        log = run(robot, targets, recipe, held, confirm, log_path,
-                  meta={"robot": kind, "plan": str(a.plan), "bed": bed, "orders": [t["stone"] for t in targets]})
+        meta = {"robot": kind, "plan": str(a.plan), "bed": bed, "orders": [t["stone"] for t in targets]}
+        if observation_path:
+            meta["bed_observation"] = str(observation_path)
+        log = run(robot, targets, recipe, held, confirm, log_path, meta=meta)
         print(f"{log['placed']} of {len(targets)} stones placed, result: {log['result']}; log {log_path}")
         return 0 if log["result"] == "done" else 2
     finally:
