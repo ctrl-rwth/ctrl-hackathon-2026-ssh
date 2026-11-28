@@ -15,6 +15,32 @@ from src.paving.run import LAST_REAL_BOX
 HANDEYE = str(stack.HANDEYE_CANDIDATES[-1])
 
 
+def test_bed_survey_moves_without_prompt_but_keeps_motion_checks(monkeypatch, tmp_path):
+    start = Pose(0, 0, 10)
+    targets = (start.moved(dx=5), start.moved(dx=-5))
+    moves = []
+    state = SimpleNamespace(ready_to_move=True)
+    robot = SimpleNamespace(pose=lambda: start, state=lambda: state,
+                            move=lambda target, **kwargs: moves.append(target))
+    planner = SimpleNamespace(survey_poses=targets, box={k: (-20, 20) for k in 'xyz'}, settings={})
+    context = robot, {'named': vars(start)}, {}, None
+    monkeypatch.setattr(run2, 'ask', lambda _: False)
+    monkeypatch.setattr(run2, 'stable_capture', lambda *args: SimpleNamespace(
+        tool=[moves[-1].x, moves[-1].y, moves[-1].z], q=moves[-1].q))
+    for i, source in enumerate(('survey-a', 'survey-b')):
+        run2.acquire_live(('bed', source), planner, context, tmp_path, i)
+    with pytest.raises(RuntimeError, match='declined'):
+        run2.acquire_live(('bed', 'named'), planner, context, tmp_path, 2)
+    state.ready_to_move = False
+    with pytest.raises(run2.RobotError, match='not ready'):
+        run2.acquire_live(('bed', 'survey-a'), planner, context, tmp_path, 3)
+    state.ready_to_move = True
+    planner.box['x'] = (-2, 2)
+    with pytest.raises(ValueError, match='outside live workspace'):
+        run2.acquire_live(('bed', 'survey-a'), planner, context, tmp_path, 4)
+    assert moves == list(targets)
+
+
 def scene():
     # Center a 100 mm marker under a downward-facing camera at z=400 mm.
     image = np.full((600, 800, 3), 255, np.uint8)

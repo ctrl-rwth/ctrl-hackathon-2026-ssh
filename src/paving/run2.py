@@ -89,7 +89,7 @@ def wide_capture(config_path, name, directory):
     return scan
 
 
-def reviewed_move(robot, target, box, purpose):
+def reviewed_move(robot, target, box, purpose, *, confirm=True):
     here = robot.pose()
     for p in (here, target):
         if not np.isfinite(p.q).all() or abs(np.linalg.norm(p.q) - 1) > .001:
@@ -101,7 +101,7 @@ def reviewed_move(robot, target, box, purpose):
     if not robot.state().ready_to_move:
         raise RobotError('controller is not ready')
     print(f'{purpose}: tool from {here} to {target}')
-    if not ask('Operator confirms empty gripper, clear full arm/tool sweep and reachable wrist path?'):
+    if confirm and not ask('Operator confirms empty gripper, clear full arm/tool sweep and reachable wrist path?'):
         raise RuntimeError('observation path declined')
     robot.move(target, speed=30, linear=True)
 
@@ -183,7 +183,8 @@ def acquire_live(view, planner, context, directory, index):
             if source not in poses:
                 raise ValueError(f'unknown observation pose: {source}')
             target = run.load_pose(poses, source)
-        reviewed_move(robot, target, planner.box, f'{role} observation')
+        bed_survey = role == 'bed' and source in ('survey-a', 'survey-b')
+        reviewed_move(robot, target, planner.box, f'{role} observation', confirm=not bed_survey)
     scan = stable_capture(robot, planner.settings, handeye, name, directory)
     if source != 'current':
         xyz = [target.x, target.y, target.z]
@@ -371,7 +372,7 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--max-views', type=int, default=8)
     parser.add_argument('--output', type=Path, default=RUNS / 'plan2', help='parent for a new unique run directory')
     if not planning_only:
-        parser.add_argument('--live', action='store_true', help='acquire stationary camera captures; operator reviews each wrist move')
+        parser.add_argument('--live', action='store_true', help='capture live views; the two generated bed survey moves run automatically')
         parser.add_argument('--execute', action='store_true', help='supervised live placement with up to three depth-guided corrections')
         parser.add_argument('--inspection-view', default='auto',
                             help='auto aims a close wrist view over the slot; or select a taught pose or current')
