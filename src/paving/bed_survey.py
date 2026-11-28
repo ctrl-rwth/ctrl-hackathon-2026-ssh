@@ -11,6 +11,9 @@ from . import plan, plan2, stack
 from .robot import Pose
 
 
+MAX_BED_PHOTOS = 20
+
+
 @dataclass
 class BedSurvey:
     handeye: dict
@@ -138,6 +141,8 @@ class BedSurvey:
                         confirmed_orders=[s['laying_order'] for s, _ in planner.slots])
         if self.goal == 'slot' and verified:
             return dict(result, action='complete', reason='eligible mapped slot' if self.cached_empty & verified else 'empty slot confirmed from two directions')
+        if len(self.cameras) >= MAX_BED_PHOTOS:
+            return dict(result, action='stop', reason=f'hard limit of {MAX_BED_PHOTOS} bed photos reached')
         if remaining <= 0:
             return dict(result, action='stop', reason='survey photo budget exhausted')
         return self.next_pose(planner, scan, measured, aim, result)

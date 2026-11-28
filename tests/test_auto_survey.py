@@ -112,6 +112,26 @@ def test_map_choose_view_over_missing_depth_and_stop_at_actual_coverage(tmp_path
     assert survey.decide(planner, scan, grid, 0, run2.aimed_wrist_pose)['action'] == 'complete'
 
 
+@pytest.mark.parametrize('covered, expected', [(False, 'stop'), (True, 'complete')])
+def test_twentieth_bed_photo_scored_with_oversized_budget(tmp_path, covered, expected):
+    from src.paving.bed_survey import BedSurvey
+
+    scan, layout = scene()
+    planner = plan2.Planner(layout, (0, 0), Pose(0, 0, 400), dict(stack.SITE), 3,
+                            {k: [-4000, 4000] for k in 'xyz'})
+    grid = tmp_path/'grid.npz'
+    survey = BedSurvey({}, 'map', .90)
+    # Count the failed initial marker photo and its successful retry in this run.
+    assert survey.decide(planner, scan, grid, 99, None)['action'] == 'retry_marker'
+    planner.observe(scan, 'bed')
+    np.savez(grid, sample_count=np.ones((2, 2), int) * covered)
+    survey.cameras.extend([scan.tbc] * 18)
+    decision = survey.decide(planner, scan, grid, 80, None)
+    assert (decision['photos'], decision['action']) == (20, expected)
+    if not covered:
+        assert 'hard limit' in decision['reason']
+
+
 def test_stale_depth_or_same_direction_cannot_confirm_slot(tmp_path):
     from src.paving.bed_survey import BedSurvey
 
