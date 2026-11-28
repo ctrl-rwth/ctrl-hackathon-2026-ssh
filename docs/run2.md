@@ -17,7 +17,11 @@ For live discovery, use `run2 --live` with view sources such as `--view overview
 
 To use the fixed head, pass `--view overview=wide --wide-calibration FILE.json`. The file supplies that head’s RGB and depth ports (`port_2d`, `port_3d`), `camera_ip`, fisheye intrinsics (`lens_fisheye.K`, `lens_fisheye.D`), camera-to-base rotation and translation (`T_base_cam.R`, `T_base_cam.t_m` in metres), and `rgb_lens_info`, the path to that head’s RGB extrinsic calibration. The wrist-only route uses the existing wrist calibration.
 
-After the two-setup preview passes, `run2 --live --execute --inspection-view NAME` enables one operator-confirmed motion cycle followed by a fresh wrist scan. Use an observation pose with a view of the slot and its neighbor. Inspection records surface heights and the apparent dark joint width near both ends when the image resolves both edges. Chamfers and shadows affect those estimates. Compare them with the physical gauge. Replay accepts a separate `--inspection-scan FILE.npz` from the same setup to exercise inspection offline.
+After the two-setup preview passes, `run2 --live --execute --inspection-view auto` reuses a wrist discovery capture that confirms the target is empty and covers the slot and surrounding reference features. Use `--inspection-view NAME` to select a different wrist pose. The program records a pre-placement view there if it has no suitable discovery capture from that pose. After the supervised placement it returns to the recorded wrist pose, captures once, and compares the detected outline with the planned outline in bed coordinates. The operator reviews the return path as for other wrist movements.
+
+The report includes `inspection.outline_verification`, center and angle offsets when measurable, and `placement_comparison.png` when the views can be aligned. Set `--position-tolerance-mm` and `--yaw-tolerance-deg` to the agreed limits. Defaults are 2 mm and 1°. An ambiguous comparison is inconclusive. The same post-placement capture also provides surface heights and apparent dark joint widths near both ends where the edges can be resolved. Compare those estimates with a physical gauge.
+
+Replay the paired inspection by adding `--before-inspection-scan BEFORE.npz --inspection-scan AFTER.npz` to a Run 2 replay that can select the same target. The captures must show the slot before and after placement from the same wrist view. A post-only `--inspection-scan` still reports heights and visible joints for older recordings. With a paired inspection, an inconclusive or out-of-tolerance outline produces exit code 2. The existing visible-joint requirement also applies.
 
 ### 1. Replay the stack reader now
 
@@ -92,7 +96,7 @@ Proceed to one cycle when both setups identify the intended targets, fit the mea
 
 1. With the Husky parked, refresh the slot and pickup observations. Have the on-site operator review both targets, the open approach and the carry path.
 2. Pick one stone and confirm it is held after the check lift. On a failed grip, use the runner’s failed-grip handling and end the attempt.
-3. Set the stone straight down at the verified seated height, release and withdraw. Capture the placed stone and its neighbors together. Measure both ends of the joint and the height step physically, then compare them with the camera estimates.
+3. Set the stone straight down at the verified seated height, release and withdraw. Return to the recorded pre-placement wrist view and capture the placed stone and its neighbors together. Compare the outline overlay, then measure both ends of the joint and the height step physically and compare them with the camera estimates.
 4. Record the plan order, setup, grip result, placement measurements and image paths. Mark the outcome **verified**, **out of tolerance** or **inconclusive**. Keep a completed motion with missing inspection evidence in the last category.
 
 For the repeatability demonstration, repeat the verified cycle from the second parking position with fresh observations. Keep captures and run logs in a new run directory under `data/`. Record operator interventions and any taught coordinates used so the team can tell which steps actually worked without reteaching.

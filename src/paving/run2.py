@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import plan, plan2, run, stack
+from . import placement_verify, plan, plan2, run, stack
 from .config import POSITIONS, REPO, RUNS
 from .robot import Pose, RobotError, connect
 
@@ -187,6 +187,39 @@ def inspection(planner, scan):
     return result
 
 
+def inspection_reference(planner, scan):
+    order = planner.target['stone']
+    stone, ground = next((stone, ground) for stone, ground in planner.slots if stone['laying_order'] == order)
+    observed_ground = plan2.surface(planner.frame.local_points(scan), stone, -8)
+    if observed_ground is None or abs(observed_ground - ground) > 12:
+        raise ValueError('inspection reference does not confirm the planned slot is still empty')
+    return placement_verify.prepare(scan, planner.frame, stone, ground + stone['height_mm'])
+
+
+def choose_inspection_reference(planner, observations, source):
+    for view, scan, pose in reversed(observations):
+        if source != 'auto' and view[1] != source:
+            continue
+        try:
+            reference = inspection_reference(planner, scan)
+        except ValueError:
+            continue
+        return reference, pose
+    return None
+
+
+def inspect_pair(planner, scan, reference, directory, position_mm, yaw_deg):
+    result = inspection(planner, scan)
+    verdict, image = placement_verify.compare(reference, scan, position_mm, yaw_deg)
+    if image is not None:
+        path = directory / 'placement_comparison.png'
+        if not cv2.imwrite(str(path), image):
+            raise OSError(f'could not write {path}')
+        verdict['comparison_image'] = path.name
+    result['outline_verification'] = verdict
+    return result
+
+
 def overlay(scan, planner, directory, index):
     image = scan.img.copy()
     def mark(xyz, label, color):
@@ -269,16 +302,24 @@ def command(argv=None, planning_only=False):
     if not planning_only:
         parser.add_argument('--live', action='store_true', help='acquire stationary camera captures; operator reviews each wrist move')
         parser.add_argument('--execute', action='store_true', help='one supervised cycle using only live observations')
-        parser.add_argument('--inspection-view', help='taught wrist observation pose over placed stone or current')
+        parser.add_argument('--inspection-view', help='pre/post wrist view: auto reuses discovery, or select a taught pose or current')
         parser.add_argument('--inspection-scan', type=Path, help='post-placement recorded scan to inspect in replay')
+        parser.add_argument('--before-inspection-scan', type=Path, help='matching pre-placement wrist recording for replay')
+        parser.add_argument('--position-tolerance-mm', type=float, default=2.0, help='planar center error limit')
+        parser.add_argument('--yaw-tolerance-deg', type=float, default=1.0, help='planar angle error limit')
     a = parser.parse_args(argv)
     live, execute = getattr(a, 'live', False), getattr(a, 'execute', False)
     if not all(map(math.isfinite, [*a.marker_xy, a.joint_mm])) or a.joint_mm < 0 or a.max_views < 1:
         parser.error('supply finite marker coordinates, a nonnegative joint and a positive view limit')
     if execute and (not live or not a.inspection_view):
         parser.error('--execute requires --live and --inspection-view')
-    if live and a.inspection_scan:
+    if live and (a.inspection_scan or a.before_inspection_scan):
         parser.error('live inspection requires a fresh capture')
+    if not planning_only:
+        if a.before_inspection_scan and not a.inspection_scan:
+            parser.error('--before-inspection-scan requires --inspection-scan')
+        if any(not math.isfinite(v) or v <= 0 for v in (a.position_tolerance_mm, a.yaw_tolerance_deg)):
+            parser.error('inspection tolerances must be positive and finite')
     if live and any(source == 'wide' for _, source in a.view) and not a.wide_calibration:
         parser.error('wide view requires --wide-calibration')
     if live and any(source == 'wide' and role != 'overview' for role, source in a.view):
@@ -311,9 +352,14 @@ def command(argv=None, planning_only=False):
                 raise ValueError('live workspace unavailable')
         planner = plan2.Planner(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
                                 settings, a.joint_mm, box)
+        observations = []
+
         def acquire(view, index):
             if live:
-                return acquire_live(view, planner, (robot, poses, he, a.wide_calibration), directory, index)
+                scan = acquire_live(view, planner, (robot, poses, he, a.wide_calibration), directory, index)
+                if execute and view[0] in ('overview', 'bed') and view[1] != 'wide':
+                    observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
+                return scan
             return load_recording(Path(view[1]), handeye_path, wrist_only=view[0] == 'close')
         discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live)
         if not planner.target:
@@ -325,6 +371,18 @@ def command(argv=None, planning_only=False):
             if not robot.state().ready_to_move or not ask(
                     'Reviewed overlay against independent bed references, measured grip/seat heights, slot fit and full carry path?'):
                 raise RuntimeError('physical cycle declined or controller unavailable')
+            source = a.inspection_view
+            selected = choose_inspection_reference(planner, observations, source) if source != 'current' else None
+            if selected is None:
+                if source == 'auto':
+                    raise ValueError('no wrist discovery view can verify the empty slot; supply --inspection-view NAME')
+                before = acquire_live(('before_place', source), planner, (robot, poses, he, None),
+                                      directory, len(report['views']))
+                selected = inspection_reference(planner, before), Pose(*before.tool, before.q, robot.pose().conf)
+            reference, view_pose = selected
+            report['inspection_reference'] = {'scan': f'{reference.scan.name}.npz', 'tool_pose': asdict(view_pose),
+                                              'expected_corners_bed_mm': reference.bed_xy(reference.expected).tolist()}
+            save()
             log = run.run(robot, [t], held_check=run.held_ask, confirm=lambda message: input(message).strip().lower() == 'y',
                           log_path=directory / 'motion.json')
             report['motion_result'] = log['result']
@@ -333,15 +391,30 @@ def command(argv=None, planning_only=False):
                 return 2
             report['result'] = 'placed; awaiting inspection'
             save()
-            scan = acquire_live(('inspect', a.inspection_view), planner, (robot, poses, he, None),
-                                directory, len(report['views']))
-            report['inspection'] = inspection(planner, scan)
-            report['inspection']['scan'] = f"{len(report['views']):02d}_inspect.npz"
-            report['result'] = 'placed; ' + report['inspection']['status']
+            reviewed_move(robot, view_pose, planner.box, 'return to pre-placement observation')
+            name = f"{len(report['views']):02d}_inspect"
+            scan = stable_capture(robot, settings, he, name, directory)
+            report['inspection'] = inspect_pair(planner, scan, reference, directory,
+                                                a.position_tolerance_mm, a.yaw_tolerance_deg)
+            report['inspection']['scan'] = f'{name}.npz'
+            report['result'] = 'placed; outline ' + report['inspection']['outline_verification']['status']
         elif getattr(a, 'inspection_scan', None):
-            report['inspection'] = inspection(planner, load_recording(a.inspection_scan, handeye_path, wrist_only=True))
+            after = load_recording(a.inspection_scan, handeye_path, wrist_only=True)
+            if a.before_inspection_scan:
+                before = load_recording(a.before_inspection_scan, handeye_path, wrist_only=True)
+                reference = inspection_reference(planner, before)
+                report['inspection_reference'] = {'scan': str(a.before_inspection_scan),
+                                                  'expected_corners_bed_mm': reference.bed_xy(reference.expected).tolist()}
+                report['inspection'] = inspect_pair(planner, after, reference, directory,
+                                                    a.position_tolerance_mm, a.yaw_tolerance_deg)
+                report['result'] = 'outline replay; ' + report['inspection']['outline_verification']['status']
+            else:
+                report['inspection'] = inspection(planner, after)
         if 'inspection' in report:
             print(json.dumps(report['inspection'], indent=1))
+            outline = report['inspection'].get('outline_verification')
+            if outline is not None and outline['status'] != 'verified':
+                return 2
             if report['inspection']['status'] != 'visible joints measured; compare with gauge':
                 return 2
         return 0

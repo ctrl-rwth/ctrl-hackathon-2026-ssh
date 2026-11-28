@@ -157,10 +157,15 @@ def test_supervised_executor_records_motion_and_post_release_view(tmp_path, monk
     camera = SimpleNamespace(**vars(scan))
     camera.B = np.tile([-350., 50., -145.], (200, 1))
     seen = []
-    def acquire(view, *args):
+    def acquire(view, _planner, _context, _directory, index):
         seen.append(view[0])
-        return camera if view[0] == 'close' else scan
+        sample = camera if view[0] == 'close' else scan
+        return SimpleNamespace(**vars(sample), name=f'{index:02d}_{view[0]}')
+    def capture(_robot, _settings, _handeye, name, _directory):
+        seen.append('inspect')
+        return SimpleNamespace(**vars(scan), name=name)
     monkeypatch.setattr(run2, 'acquire_live', acquire)
+    monkeypatch.setattr(run2, 'stable_capture', capture)
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: layout)
     monkeypatch.setattr(stack, 'far_candidates', lambda *args: [dict(x=-350., y=50., angle=0, long_y=True)])
     monkeypatch.setattr(stack, 'examine', lambda *args: stack.Stone(-350, 50, 0, True, -145, 0, -145, 80,
@@ -174,7 +179,9 @@ def test_supervised_executor_records_motion_and_post_release_view(tmp_path, monk
                       '--view', 'overview=current', '--view', 'close=candidate',
                       '--marker-xy', '0', '0', '--joint-mm', '3', '--positions', str(poses),
                       '--output', str(tmp_path)])
-    assert code == 2 and seen == ['overview', 'close', 'inspect']
+    assert code == 2 and seen == ['overview', 'close', 'before_place', 'inspect']
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
     assert report['motion_result'] == 'done'
+    assert report['inspection_reference']['scan'] == '02_before_place.npz'
     assert report['inspection']['status'] == 'unexpected surface height'
+    assert report['inspection']['outline_verification']['status'] == 'inconclusive'
