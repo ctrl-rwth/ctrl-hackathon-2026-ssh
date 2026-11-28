@@ -15,7 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = (
-    ('Perception', 6, 'Capture 3–5 stationary wrist views across the bed. Include purple edges, laid stones and manhole. Record one independent reference.'),
+    ('Perception', 6, 'Bed: capture 5–8 wrist views from different X/Y positions, plus lower inspection views. Pile: save an overview and a close RGB-D view of the same marked top brick. Score the bed corner and pile pose independently.'),
     ('Planning', 3, 'Save Run2 preview and pile/close scan names. Identify the same marked stone and slot, check fit and review the whole path.'),
     ('Pickup', 7, 'Watch both cups and housing on the marked stone. Film the check lift. Record grip shift and any measured calibration values.'),
     ('Placement', 9, 'Film set-down and withdrawal. Gauge joint at both ends and height step; save before/after.'),
@@ -83,16 +83,19 @@ def command_card(folder, s):
     base = ['env', 'PAVING_DATA_DIR=' + s['data'], 'PAVING_POSITIONS=' + s['positions'],
             s['python'], str(ROOT / 'scripts/paving.py')]
     options = ['run2', '--live', '--marker-xy', *map(str, s['marker_xy']), '--joint-mm', str(s['joint'][0]),
-               '--position-tolerance-mm', str(s['center']), '--yaw-tolerance-deg', str(s['angle']),
-               '--view', 'overview=current', '--view', 'bed=' + s['bed_view'],
-               '--view', 'pile=' + s['pile_view'], '--view', 'close=candidate', '--max-views', '8']
+               '--position-tolerance-mm', str(s['center']), '--yaw-tolerance-deg', str(s['angle'])]
+    pile_views = ['--view', 'pile=' + s['pile_view'], '--view', 'close=candidate']
+    preview = options + ['--view', 'overview=current', '--view', 'bed=' + s['bed_view'],
+                         *pile_views, '--max-views', '8']
     lines = [
         ('Read controller state', ['status']),
         ('Bed evidence: operator positions the empty wrist, waits for it to settle, then presses Enter. q finishes.',
-         ['capture', '-i', '--label', 'bed', '--session', str(folder/'wrist-bed')]),
-        ('Camera preview: observation moves ask for operator review', options + ['--output', str(folder/'preview')]),
+         ['capture', '-i', '--camera', 'wrist', '--label', 'bed', '--session', str(folder/'wrist-bed')]),
+        ('Phase 1 pile evidence: review the overview and close view of the same brick. Observation moves only.',
+         options + pile_views + ['--max-views', '3', '--output', str(folder/'pile-evidence')]),
+        ('Camera preview: observation moves ask for operator review', preview + ['--output', str(folder/'preview')]),
         ('Supervised full cycle: fresh discovery, pickup, placement and inspection',
-         options + ['--execute', '--inspection-view', s['inspection_view'], '--output', str(folder/'cycles')]),
+         preview + ['--execute', '--inspection-view', s['inspection_view'], '--output', str(folder/'cycles')]),
     ]
     card = [f'# {title}\n{shlex.join(base + args)}' for title, args in lines]
     mac_python = str(ROOT / 'vlad/.venv/bin/python')
@@ -100,7 +103,7 @@ def command_card(folder, s):
                str(folder/'wrist-bed'), '--out', str(folder/'bed-map')]
     card.append('# Offline on the shared Mac after capture. Inspect projections and edge support.\n' + shlex.join(map_cmd))
     replay = [mac_python, str(ROOT/'nick/robot_slot.py'), 'compare-pick', str(folder)]
-    card.append('# Offline on the Mac. Replace BOTH example paths with matching wrist scans from one preview.\n'
+    card.append('# Offline on the Mac. Use the matching *_pile.npz and *_close.npz from one pile-evidence or preview run.\n'
                 + shlex.join(replay + ['--far', 'PATH/NN_pile.npz', '--close', 'PATH/NN_close.npz']))
     return '\n\n'.join(card) + '\n'
 
@@ -201,7 +204,7 @@ def status(folder, s):
             print('  measured cup offset mm (across, along):', *r['cup_offset_mm'])
     for path in sorted(folder.glob('bed-map/bed_in_base.json')) + sorted(folder.glob('pick-comparison-*')):
         print(f'  offline evidence: {path}')
-    for kind in ('preview', 'cycles'):
+    for kind in ('pile-evidence', 'preview', 'cycles'):
         for path in sorted((folder/kind).glob('*/report.json')):
             report = json.loads(path.read_text())
             print(f'  {kind}: {report.get("result")}, order {(report.get("target") or {}).get("stone")} | {path}')
@@ -234,6 +237,14 @@ def record(folder, s):
             while source not in SOURCES:
                 source = input('Target used: [c] Run2 camera / [v] Vlad detector / [o] taught / [m] mixed / [u] unknown > ').strip().lower()
         row = dict(stage=title, outcome=result, source=SOURCES.get(source, 'n/a'))
+        if title == 'Perception' and result != 'skipped':
+            row['pile_evidence'] = input('Marked brick ID and pile/close scan paths (Enter if missing) > ').strip()
+            errors = numbers('Pile pose errors: center XY distance mm, signed top-Z error mm, '
+                             'signed long-axis angle error deg modulo 180 (Enter if unmeasured)', 3, optional=True)
+            if errors is not None:
+                row['pile_errors_xy_mm_z_mm_yaw_deg'] = errors
+            if result == 'pass' and (not row['pile_evidence'] or errors is None):
+                row['outcome'] = 'inconclusive'
         if title == 'Pickup' and result != 'skipped':
             for key, prompt in (
                 ('reference_z_mm', 'Same stone: camera layer-top Z and PRESSED flange Z in base mm'),

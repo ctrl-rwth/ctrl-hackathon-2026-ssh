@@ -268,6 +268,13 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
                  'empty_orders': [s['laying_order'] for s, _ in planner.slots],
                  'pile_candidates': len(planner.candidates), 'rejections': list(planner.reasons),
                  'overlay': overlay(scan, planner, directory, index)}
+        if view[0] == 'close' and planner.pickup is not None:
+            stone = planner.pickup
+            event['pile_stone_in_base'] = {
+                'center_xy_mm': [float(stone.x), float(stone.y)],
+                'top_z_mm': float(stone.top_z),
+                'long_axis_deg_from_x_mod_180': float((stone.angle + (90 if stone.long_y else 0)) % 180),
+            }
         report['views'].append(event)
         save()
         if planner.target:

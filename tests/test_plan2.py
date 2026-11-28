@@ -68,6 +68,8 @@ def test_planner_chooses_views_and_builds_one_target(tmp_path, monkeypatch):
                   tmp_path, 3, report, lambda: None)
     assert [v['view'][0] for v in report['views']] == ['overview', 'close']
     assert report['result'] == 'target preview'
+    assert report['views'][-1]['pile_stone_in_base'] == {
+        'center_xy_mm': [-350, 50], 'top_z_mm': -145, 'long_axis_deg_from_x_mod_180': 90}
     assert planner.target['stone'] == 2
     assert planner.target['pick'].z == pytest.approx(-100)
     assert planner.target['place'].z == pytest.approx(62, abs=5)

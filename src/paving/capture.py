@@ -67,7 +67,7 @@ def handeye_info() -> dict | None:
     return None
 
 
-def grab_o3r(out: Path, ip: str) -> list:
+def grab_o3r(out: Path, ip: str, wrist_only: bool = False) -> list:
     """All O3R heads on the vision box: 2D colour jpg, 3D distance + xyz arrays and a coloured depth png."""
     import cv2
     import numpy as np
@@ -84,6 +84,8 @@ def grab_o3r(out: Path, ip: str) -> list:
     files = []
     o3r = O3R(ip)
     for name, p in sorted(o3r.get().get("ports", {}).items()):
+        if wrist_only and name not in ("port0", "port2"):
+            continue
         info = p.get("info", {})
         kind, part = info.get("features", {}).get("type"), info.get("partNumber", "?")
         stem = f"{name}_{part}"
@@ -222,7 +224,7 @@ def main(argv=None):
     ap.add_argument("--note", default="", help="free text stored in meta.json")
     ap.add_argument("-i", "--interactive", action="store_true",
                     help="keep running: type a label (optional) and Enter for each shot, q to quit")
-    ap.add_argument("--camera", choices=["o3r", "none"], default="o3r", help="none = robot pose only")
+    ap.add_argument("--camera", choices=["o3r", "wrist", "none"], default="o3r", help="wrist = O3R222 RGB and depth only, none = robot pose only")
     ap.add_argument("--ip", default="192.168.0.69", help="O3R vision box")
     ap.add_argument("--session", default=time.strftime("%Y%m%d"), help="folder name under data/captures")
     ap.add_argument("--fake", action="store_true", help="fake robot (no hardware)")
@@ -234,7 +236,7 @@ def main(argv=None):
     ap.add_argument("--every", type=float, default=0.0, help="watch: also shoot every N seconds (0 = off)")
     a = ap.parse_args(argv)
 
-    grabber = (lambda out: grab_o3r(out, a.ip)) if a.camera == "o3r" else None
+    grabber = None if a.camera == "none" else lambda out: grab_o3r(out, a.ip, wrist_only=a.camera == "wrist")
     session_dir = CAPTURES / a.session
     robot = connect(fake=a.fake)
     try:
