@@ -2,7 +2,7 @@
 import argparse
 import sys
 
-from . import cli, plan, run, sim_demo
+from . import capture, cli, plan, run, sim_demo
 
 COMMANDS = {
     "status": (cli.status, "Read the controller state and tool position."),
@@ -11,6 +11,7 @@ COMMANDS = {
     "row": (run.main, "Plan or lay a straight row using taught poses."),
     "plan": (plan.main, "Use a digital laying plan and a calibrated bed."),
     "sim-demo": (sim_demo.main, "Rehearse a pick, carry and place offline."),
+    "capture": (capture.main, "Save camera frames with the robot pose at that moment."),
 }
 
 
