@@ -123,6 +123,8 @@ def attempt(robot, note, shift_board_xy=(0, 0), touch_z=None, lift=40.0, settle=
     """One logged pick try from the current hover pose: shift (board mm), go down to tool z = touch_z, vacuum on,
     lift, compare photos. Saves photos + poses + result in data/pick/attempts/NNN/ and appends to log.jsonl."""
     from paving.robot import Pose
+    if touch_z is None:
+        raise ValueError("touch_z needed (checked before the suction is switched off)")
     ATTEMPTS.mkdir(parents=True, exist_ok=True)
     n = len([d for d in ATTEMPTS.iterdir() if d.is_dir()]) + 1
     d = ATTEMPTS / f"{n:03d}"

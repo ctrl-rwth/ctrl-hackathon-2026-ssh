@@ -7,7 +7,8 @@ MODULE PavingServer
     ! If the program is restarted while a command was pending (stop, collision, PP reset), that command is
     ! reported as aborted (status -2), never as done.
     !
-    ! cmd_type: 1 = move joint, 2 = move linear, 3 = vacuum on, 4 = vacuum off,
+    ! cmd_type: 1 = move joint, 2 = move linear,
+    !           3 = DO1:=1 = suction OFF (release), 4 = DO1:=0 = suction ON (the valve output is inverted),
     !           5 = move to joint angles (cmd_joints; used to flip the wrist away from axis 4's limit)
     ! status:   0 = ok, 1 = busy, -1 = rejected (outside limits / unknown / no vacuum signal), -2 = error
 
@@ -98,6 +99,8 @@ MODULE PavingServer
         spd.v_tcp := my_speed;
         IF spd.v_tcp > max_speed spd.v_tcp := max_speed;
         IF spd.v_tcp < 1 spd.v_tcp := 1;
+        ! an interrupted DoMoveJoints leaves the faster rotation speed behind: set it here every time
+        spd.v_ori := max_rot;
         IF my_type = 1 THEN
             MoveJ my_target, spd, fine, tool0\WObj:=wobj0;
         ELSE

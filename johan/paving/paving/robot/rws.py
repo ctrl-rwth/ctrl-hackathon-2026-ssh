@@ -98,7 +98,12 @@ class RWSClient:
         try:
             yield
         finally:
-            self.post("/rw/mastership/edit/release")
+            # a failed release must not hide a command that was already started: the caller still has to
+            # wait for it and supervise it
+            try:
+                self.post("/rw/mastership/edit/release")
+            except (RobotError, requests.RequestException):
+                pass
 
 
 class ABBRobot:
@@ -198,20 +203,29 @@ class ABBRobot:
             self.rws.post(f"{self.sym}/cmd_id/data", {"value": str(cmd_id)})  # last: this starts the command
         deadline = time.monotonic() + timeout
         polls = 0
-        while self._num("done_id") < cmd_id:
-            polls += 1
-            if polls % 5 == 0 and not self._rapid_running():
-                # the program stopped mid-command; done_id may still have been set just before the stop
-                if self._num("done_id") >= cmd_id:
-                    break
-                raise RobotError(f"program stopped during command {cmd_id} (collision, joint limit or Stop): "
-                                 "check the FlexPendant event log, then PP to PavingMain and start")
-            if time.monotonic() > deadline:
-                try:
-                    self.stop_program()
-                finally:
-                    raise RobotError(f"command {cmd_id} not finished after {timeout:.0f} s: program stopped")
-            time.sleep(0.05)
+        try:
+            while self._num("done_id") < cmd_id:
+                polls += 1
+                if polls % 5 == 0 and not self._rapid_running():
+                    # the program stopped mid-command; done_id may still have been set just before the stop
+                    if self._num("done_id") >= cmd_id:
+                        break
+                    raise RobotError(f"program stopped during command {cmd_id} (collision, joint limit or Stop): "
+                                     "check the FlexPendant event log, then PP to PavingMain and start")
+                if time.monotonic() > deadline:
+                    try:
+                        self.stop_program()
+                    finally:
+                        raise RobotError(f"command {cmd_id} not finished after {timeout:.0f} s: program stopped")
+                time.sleep(0.05)
+        except RobotError:
+            raise
+        except BaseException:
+            # Ctrl-C or a lost connection while the arm moves: stop the program, never leave it moving unwatched
+            try:
+                self.stop_program()
+            finally:
+                raise
         status = self._num("status")
         if status < 0:
             raise RobotError(self.read("status_msg").strip('"'))

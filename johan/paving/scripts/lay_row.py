@@ -1,0 +1,403 @@
+"""Lay a straight row of stones from TAUGHT positions: no camera, a held-check after every lift.
+
+    python3 -s scripts/lay_row.py row_pick row_place -n 3 --place-dir-xy 0 1 --pick-dir-xy 0 -1 --dry-run
+    python3 -s scripts/lay_row.py row_pick row_place -n 3 --place-dir row_place_far --pick-dir-xy 0 -1          fake robot
+    python3 -s scripts/lay_row.py row_pick row_place -n 3 --place-dir row_place_far --pick-dir-xy 0 -1 --real   the GoFa
+
+What the two taught positions mean (save them with scripts/positions.py save <name>; tool0, base frame):
+    PICK   tool pose at the PRESSED grip height on the first stone of the stack's top layer (cups pressed about
+           17 mm past first touch; -124 on 28 Nov). Taught at first touch instead? Add --pick-z-offset -17.
+    PLACE  tool pose with the held stone SEATED at the first spot of the row (stone resting, not pressed). This
+           is the height where suction is switched off. Taught higher/lower? Use --place-z-offset.
+Stone i is picked at PICK + column * 198 mm along the pick direction and one layer (78 mm) lower after every
+--per-layer stones, and set down at PLACE + i * 200 mm along the place direction. A direction is either a third
+taught position (direction = from the first pose toward it, in x/y) or two numbers (--..-dir-xy dx dy).
+
+Per stone (rules from calibration/grasp.json, learned on the robot 28 Nov):
+    straight up to the carry height -> joint move to above the pick spot -> suction OFF -> down (15 mm/s, last
+    6 mm at 5 mm/s) to the pressed height -> suction ON -> wait 2.5 s -> lift 40 mm at 20 mm/s -> HELD-CHECK
+    -> not held: set down again gently, suction off, lift, STOP (never carry on with an empty gripper)
+    -> held: straight up to the carry height at 20 mm/s -> joint move to above the place spot -> set_down()
+       (30 mm/s to 30 mm above the seat, last 30 mm at 5 mm/s, suction off only when seated) -> lift.
+Suction is never switched off in the air. If anything fails while a stone is held, the script stops and leaves
+suction ON.
+
+Held-check: the controller gives us no vacuum-OK input (only the valve output), so the check is a pluggable
+function. --real asks the operator ("is the stone held? [y/N]"); the simulator looks at its scene; the fake
+robot answers yes. Choose with --held-check ask|auto.
+
+With --real the plan is printed first, then every stone needs a "y" before it starts. A JSON log of every run
+goes to data/lay_row/.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+from paving.robot import Pose, RobotError, connect  # noqa: E402
+
+try:  # the tested set-down lives in pick_tools; that module needs OpenCV + the calibration files, not a camera
+    from pick_tools import FIRST_TOUCH_ABOVE_PRESSED, set_down  # noqa: E402
+    SET_DOWN_FROM = "pick_tools.set_down"
+except Exception as _e:  # noqa: BLE001  (no OpenCV on this machine, ...): same routine, copied
+    SET_DOWN_FROM = f"local copy (pick_tools did not import: {_e})"
+    FIRST_TOUCH_ABOVE_PRESSED = 17.0
+
+    def set_down(robot, x, y, touch_z, q, conf):
+        seat = touch_z + FIRST_TOUCH_ABOVE_PRESSED
+        if robot.pose().z > seat + 32:
+            robot.move(Pose(x, y, seat + 30, q, conf), speed=30, linear=True)
+        robot.move(Pose(x, y, seat, q, conf), speed=5, linear=True)
+        time.sleep(0.5)
+        robot.vacuum(False)
+        time.sleep(1.0)
+
+POSITIONS = ROOT / "positions.json"
+LOG_DIR = ROOT / "data" / "lay_row"
+STONE = (195.0, 95.0, 78.0)
+LAST_REAL_BOX = {"x": (-1100.0, 850.0), "y": (-900.0, 400.0), "z": (-300.0, 900.0)}  # live PavingServer box, 28 Nov
+
+
+@dataclass
+class Recipe:
+    """Heights (mm) and speeds (mm/s). The pick and set-down numbers are the ones that worked on 28 Nov."""
+    hover: float = 50.0            # above the pressed height: down to here at approach_speed with an empty gripper
+    approach_speed: float = 30.0
+    press_speed: float = 15.0
+    press_last_mm: float = 6.0
+    press_last_speed: float = 5.0
+    settle_s: float = 2.5          # suction on -> wait -> lift
+    lift_speed: float = 20.0       # every straight move up with a stone
+    check_lift: float = 40.0       # lift this far, then the held-check
+    check_wait_s: float = 1.0
+    carry_speed: float = 80.0      # joint move between the pick side and the place side
+    empty_up_speed: float = 50.0   # straight up with an empty gripper
+    retreat: float = 60.0          # lift after release, at lift_speed
+
+
+class NotHeld(RuntimeError):
+    """The held-check said the gripper is empty: the run stops."""
+
+
+class Stopped(RuntimeError):
+    """The operator did not confirm."""
+
+
+# ---------------------------------------------------------------- held-check (pluggable: fn(robot, info) -> bool)
+def held_ask(robot, info) -> bool:
+    """Operator answers. Anything but y counts as NOT held."""
+    return input(f"stone {info['stone']}: is the stone held? [y/N] ").strip().lower() == "y"
+
+
+def held_auto(robot, info) -> bool:
+    """Simulator: is a block hanging on the gripper in the scene? Fake robot: always yes."""
+    if hasattr(robot, "_load"):
+        return any(b.get("held") for b in robot._load().get("blocks", []))
+    return True
+
+
+# ---------------------------------------------------------------- plan
+def load_pose(store: dict, name: str) -> Pose:
+    if name not in store:
+        raise SystemExit(f"no position '{name}' in the positions file (have: {', '.join(store) or 'none'}); "
+                         f"teach it with: python3 -s scripts/positions.py save {name}")
+    s = store[name]
+    return Pose(float(s["x"]), float(s["y"]), float(s["z"]), tuple(s["q"]), tuple(s["conf"]))
+
+
+def direction(base: Pose, toward: Pose | None = None, xy=None) -> tuple:
+    """Unit vector in base x/y: from `base` toward a second taught pose, or the two numbers given."""
+    dx, dy = (toward.x - base.x, toward.y - base.y) if toward is not None else (float(xy[0]), float(xy[1]))
+    n = math.hypot(dx, dy)
+    if n < (20.0 if toward is not None else 1e-9):
+        raise SystemExit("direction too short: the second taught position must be at least 20 mm away in x/y")
+    return (dx / n, dy / n)
+
+
+def build_plan(pick: Pose, place: Pose, n: int, place_dir=(0.0, 0.0), pick_dir=(0.0, 0.0), place_pitch=200.0,
+               pick_pitch=198.0, per_layer: int | None = None, layer_height=STONE[2], start_layer=0, start=0,
+               carry_z: float | None = None, clear=150.0) -> list:
+    """One entry per stone: pick pose (pressed height), place pose (seated height), carry height.
+    Stone i: stack column i % per_layer, stack layer start_layer + i // per_layer, row spot i."""
+    per_layer = per_layer or n
+    if n > 1 and place_dir == (0.0, 0.0):
+        raise SystemExit("more than one stone: give the row direction (--place-dir NAME or --place-dir-xy dx dy)")
+    if min(n, per_layer) > 1 and pick_dir == (0.0, 0.0):
+        raise SystemExit("more than one stone per stack layer: give --pick-dir NAME or --pick-dir-xy dx dy")
+    if carry_z is None:  # clear of the stack top (first touch of the taught layer) and of the bed, whichever is higher
+        carry_z = max(pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z) + clear
+    plan = []
+    for i in range(start, n):
+        col, layer = i % per_layer, start_layer + i // per_layer
+        pk = pick.moved(col * pick_pitch * pick_dir[0], col * pick_pitch * pick_dir[1], -layer * layer_height)
+        pl = place.moved(i * place_pitch * place_dir[0], i * place_pitch * place_dir[1])
+        plan.append({"stone": i + 1, "column": col, "layer": layer, "pick": pk, "place": pl, "carry_z": carry_z})
+    return plan
+
+
+def check_plan(plan: list, box: dict | None, recipe: Recipe) -> list:
+    """Problems that must stop the run before anything moves (empty list = fine)."""
+    bad = []
+    for t in plan:
+        # a hanging stone's bottom is one stone height below its seat; + 10 mm (same rule as pick_tools.place_slide)
+        top = max(t["pick"].z + FIRST_TOUCH_ABOVE_PRESSED, t["place"].z)
+        if t["carry_z"] < top + STONE[2] + 10:
+            bad.append(f"stone {t['stone']}: carry height {t['carry_z']:.0f} is less than a stone height + 10 mm "
+                       f"above the seat ({top:.0f})")
+        if t["carry_z"] < t["pick"].z + recipe.check_lift:
+            bad.append(f"stone {t['stone']}: carry height below the held-check height")
+        if box:
+            for what, p, zs in (("pick", t["pick"], (t["pick"].z, t["carry_z"])),
+                                ("place", t["place"], (t["place"].z, t["carry_z"]))):
+                for ax, vals in (("x", (p.x,)), ("y", (p.y,)), ("z", zs)):
+                    lo, hi = box[ax]
+                    for v in vals:
+                        if not lo <= v <= hi:
+                            bad.append(f"stone {t['stone']}: {what} {ax} = {v:.0f} is outside the robot's "
+                                       f"workspace box ({lo:g}..{hi:g})")
+    return bad
+
+
+def print_plan(plan: list, recipe: Recipe, out=print) -> None:
+    out(f"{'stone':>5} {'layer':>5} {'col':>3} | {'pick x':>8} {'y':>8} {'pressed z':>9} | {'place x':>8} {'y':>8} "
+        f"{'seat z':>8} | {'carry z':>7}")
+    for t in plan:
+        pk, pl = t["pick"], t["place"]
+        out(f"{t['stone']:>5} {t['layer']:>5} {t['column']:>3} | {pk.x:8.1f} {pk.y:8.1f} {pk.z:9.1f} | {pl.x:8.1f} "
+            f"{pl.y:8.1f} {pl.z:8.1f} | {t['carry_z']:7.1f}")
+    out(f"pick: down {recipe.press_speed:g} mm/s, last {recipe.press_last_mm:g} mm at {recipe.press_last_speed:g} mm/s, "
+        f"suction on, wait {recipe.settle_s:g} s, lift {recipe.lift_speed:g} mm/s, held-check {recipe.check_lift:g} mm up")
+    out(f"place: set_down = {SET_DOWN_FROM} (30 mm/s to 30 mm above the seat, then 5 mm/s, suction off when seated), "
+        f"lift {recipe.retreat:g} mm; carry: joint move at {recipe.carry_speed:g} mm/s at the carry height")
+
+
+def workspace_box(robot) -> dict | None:
+    """The box the robot will check targets against, or None if it cannot be read."""
+    from paving.robot import fake
+    if isinstance(robot, fake.FakeRobot):
+        return dict(fake.LIMITS)
+    if hasattr(robot, "_load"):
+        from paving.robot import sim
+        return dict(sim.BOX)
+    try:
+        v = {k: float(robot.read(k)) for k in ("lim_xmin", "lim_xmax", "lim_ymin", "lim_ymax", "lim_zmin", "lim_zmax")}
+        return {a: (v[f"lim_{a}min"], v[f"lim_{a}max"]) for a in "xyz"}
+    except Exception as e:  # noqa: BLE001
+        print(f"could not read the workspace box from the robot ({e}); the robot itself still refuses targets outside it")
+        return None
+
+
+# ---------------------------------------------------------------- motion
+def _at(p: Pose, z: float) -> Pose:
+    return Pose(p.x, p.y, z, p.q, p.conf)
+
+
+def go_above(robot, target: Pose, carry_z: float, recipe: Recipe, holding: bool, steps) -> None:
+    """Between the pick side and the place side: straight up first, then a joint move at the carry height."""
+    here = robot.pose()
+    if here.z < carry_z - 1.0:
+        steps("straight up to carry height", lambda: robot.move(
+            _at(here, carry_z), speed=recipe.lift_speed if holding else recipe.empty_up_speed, linear=True))
+    steps("joint move at carry height", lambda: robot.move(_at(target, carry_z), speed=recipe.carry_speed, linear=False))
+
+
+def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dict, sleep=None) -> None:
+    """One stone: pick, held-check, carry, set down. Raises NotHeld (after putting the gripper back down and
+    switching suction off there) if the check fails. status["holding"] tells the caller whether suction is on
+    with (possibly) a stone, e.g. after a RobotError."""
+    pk, pl, carry_z = t["pick"], t["place"], t["carry_z"]
+    sleep = sleep or time.sleep
+
+    def steps(name, fn):
+        t0 = time.time()
+        fn()
+        rec["steps"].append({"step": name, "s": round(time.time() - t0, 2)})
+
+    go_above(robot, pk, carry_z, recipe, False, steps)
+    steps("suction off (gripper empty, before going down)", lambda: robot.vacuum(False))
+    steps("down to hover", lambda: robot.move(_at(pk, pk.z + recipe.hover), speed=recipe.approach_speed, linear=True))
+    steps("down to 6 mm above pressed height", lambda: robot.move(
+        _at(pk, pk.z + recipe.press_last_mm), speed=recipe.press_speed, linear=True))
+    steps("press to pressed height", lambda: robot.move(pk, speed=recipe.press_last_speed, linear=True))
+    status["holding"] = True                       # from here suction may be on: never switch it off in the air
+    steps("suction on", lambda: robot.vacuum(True))
+    sleep(recipe.settle_s)
+    steps("lift for the held-check", lambda: robot.move(
+        _at(pk, pk.z + recipe.check_lift), speed=recipe.lift_speed, linear=True))
+    sleep(recipe.check_wait_s)
+    held = bool(held_check(robot, {"stone": t["stone"], "pick": pk, "tool_z": pk.z + recipe.check_lift}))
+    rec["held_check"] = {"held": held, "by": getattr(held_check, "__name__", str(held_check)),
+                         "time": time.strftime("%H:%M:%S"), "tool_z": round(pk.z + recipe.check_lift, 1)}
+    if not held:
+        # the check may be wrong: go down first, switch off only there (28 Nov: a wrong check dropped a block)
+        steps("NOT held: back down at the pick spot, suction off", lambda: set_down(robot, pk.x, pk.y, pk.z, pk.q, pk.conf))
+        status["holding"] = False
+        steps("lift (empty)", lambda: robot.move(_at(pk, pk.z + recipe.hover), speed=recipe.lift_speed, linear=True))
+        raise NotHeld(f"stone {t['stone']} not held after the lift")
+    go_above(robot, pl, carry_z, recipe, True, steps)
+    # set_down takes the pressed height of a pick and stops 17 mm above it = our taught seated height
+    steps("set down and release", lambda: set_down(robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf))
+    status["holding"] = False
+    steps("lift after release", lambda: robot.move(_at(pl, pl.z + recipe.retreat), speed=recipe.lift_speed, linear=True))
+
+
+def _pose_dict(p: Pose) -> dict:
+    return {"x": round(p.x, 2), "y": round(p.y, 2), "z": round(p.z, 2), "q": list(p.q), "conf": list(p.conf)}
+
+
+def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, confirm=None, log_path: Path | None = None,
+        meta: dict | None = None, sleep=None, out=print) -> dict:
+    """Lays the stones of `plan`. confirm(text) -> bool is asked before every stone (None = do not ask).
+    Returns the log (also written to log_path after every stone). log["result"]: "done", "not held",
+    "stopped by operator", "robot error" or "interrupted"."""
+    log = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "meta": meta or {}, "recipe": asdict(recipe),
+           "set_down": SET_DOWN_FROM,
+           "plan": [{**{k: t[k] for k in ("stone", "column", "layer", "carry_z")}, "pick": _pose_dict(t["pick"]),
+                     "place": _pose_dict(t["place"])} for t in plan],
+           "stones": [], "result": "running"}
+    status = {"holding": False}
+
+    def save():
+        if log_path is not None:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(json.dumps(log, indent=1))
+
+    t_run = time.time()
+    try:
+        for t in plan:
+            pk, pl = t["pick"], t["place"]
+            text = (f"stone {t['stone']}: pick ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}) layer {t['layer']} -> "
+                    f"place ({pl.x:.0f}, {pl.y:.0f}, {pl.z:.0f})")
+            if confirm is not None and not confirm(text + ". Gripper empty, path free? Start? [y/N] "):
+                raise Stopped(f"not confirmed before stone {t['stone']}")
+            out(text)
+            rec = {"stone": t["stone"], "started": time.strftime("%H:%M:%S"), "steps": [], "held_check": None,
+                   "result": "running"}
+            log["stones"].append(rec)
+            t0 = time.time()
+            try:
+                lay_stone(robot, t, recipe, held_check, rec, status, sleep)
+                rec["result"] = "placed"
+            except BaseException as e:
+                rec["result"] = f"{type(e).__name__}: {e}"
+                raise
+            finally:
+                rec["s"] = round(time.time() - t0, 1)
+                save()
+            out(f"stone {t['stone']} placed in {rec['s']:.0f} s")
+        if plan:  # leave the row: straight up, empty
+            here = robot.pose()
+            if here.z < plan[-1]["carry_z"] - 1.0:
+                robot.move(_at(here, plan[-1]["carry_z"]), speed=recipe.empty_up_speed, linear=True)
+        log["result"] = "done"
+    except NotHeld as e:
+        log["result"], log["error"] = "not held", str(e)
+        out(f"STOP: {e}. The gripper was put back down and suction is off. Nothing was carried.")
+    except Stopped as e:
+        log["result"], log["error"] = "stopped by operator", str(e)
+        out(f"stopped: {e}")
+    except RobotError as e:
+        log["result"], log["error"] = "robot error", str(e)
+        out(f"STOP, robot refused or stopped: {e}")
+    except KeyboardInterrupt:
+        log["result"], log["error"] = "interrupted", "Ctrl-C"
+        out("interrupted")
+    if status["holding"]:
+        log["suction_left_on"] = True
+        out("!! SUCTION IS STILL ON and a stone may hang on the gripper. Do NOT switch it off in the air: "
+            "support the stone or lower it onto a surface first.")
+    log["placed"] = sum(1 for s in log["stones"] if s["result"] == "placed")
+    log["s"] = round(time.time() - t_run, 1)
+    save()
+    return log
+
+
+# ---------------------------------------------------------------- command line
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Lay a straight row of stones from taught positions (no camera).")
+    ap.add_argument("pick", help="positions.json name: tool pose PRESSED on the first stack stone (top layer)")
+    ap.add_argument("place", help="positions.json name: tool pose with the stone SEATED at the first row spot")
+    ap.add_argument("-n", "--stones", type=int, default=1)
+    ap.add_argument("--place-dir", help="positions.json name: the row runs from PLACE toward this pose (x/y only)")
+    ap.add_argument("--place-dir-xy", nargs=2, type=float, metavar=("DX", "DY"), help="row direction in base x/y")
+    ap.add_argument("--place-pitch", type=float, default=200.0, help="mm between row spots (default 200 = 195 + 5)")
+    ap.add_argument("--pick-dir", help="positions.json name: the stack row runs from PICK toward this pose")
+    ap.add_argument("--pick-dir-xy", nargs=2, type=float, metavar=("DX", "DY"), help="stack row direction in base x/y")
+    ap.add_argument("--pick-pitch", type=float, default=198.0, help="mm between stack stones (default 198)")
+    ap.add_argument("--per-layer", type=int, help="stones taken from one stack layer before going one layer lower "
+                                                  "(default: all from the same layer)")
+    ap.add_argument("--start-layer", type=int, default=0, help="0 = the taught layer, 1 = one layer (78 mm) lower, ...")
+    ap.add_argument("--layer-height", type=float, default=STONE[2])
+    ap.add_argument("--start", type=int, default=0, help="skip the first N stones (continue a stopped row)")
+    ap.add_argument("--pick-z-offset", type=float, default=0.0, help="added to the taught pick z (taught at first touch: -17)")
+    ap.add_argument("--place-z-offset", type=float, default=0.0, help="added to the taught place z")
+    ap.add_argument("--carry-z", type=float, help="tool z for the carry (default: higher of stack top / seat + --clear)")
+    ap.add_argument("--clear", type=float, default=150.0, help="default carry height above the higher side, mm")
+    ap.add_argument("--carry-speed", type=float, default=Recipe.carry_speed)
+    ap.add_argument("--positions", type=Path, default=POSITIONS, help="positions file (default positions.json)")
+    ap.add_argument("--real", action="store_true", help="the robot in .env; asks before every stone")
+    ap.add_argument("--sim", action="store_true", help="the simulated GoFa (paving/robot/sim.py)")
+    ap.add_argument("--held-check", choices=["ask", "auto"], help="default: ask with --real, auto otherwise")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan only")
+    a = ap.parse_args(argv)
+    if a.real and a.sim:
+        ap.error("--real or --sim, not both")
+
+    store = json.loads(a.positions.read_text()) if a.positions.exists() else {}
+    pick = load_pose(store, a.pick).moved(dz=a.pick_z_offset)
+    place = load_pose(store, a.place).moved(dz=a.place_z_offset)
+    place_dir = (direction(place, toward=load_pose(store, a.place_dir)) if a.place_dir else
+                 direction(place, xy=a.place_dir_xy) if a.place_dir_xy else (0.0, 0.0))
+    pick_dir = (direction(pick, toward=load_pose(store, a.pick_dir)) if a.pick_dir else
+                direction(pick, xy=a.pick_dir_xy) if a.pick_dir_xy else (0.0, 0.0))
+    recipe = Recipe(carry_speed=a.carry_speed)
+    plan = build_plan(pick, place, a.stones, place_dir, pick_dir, a.place_pitch, a.pick_pitch, a.per_layer,
+                      a.layer_height, a.start_layer, a.start, a.carry_z, a.clear)
+
+    kind = "real" if a.real else "sim" if a.sim else "fake"
+    print(f"robot: {kind} | pick '{a.pick}', place '{a.place}' | row direction ({place_dir[0]:+.3f}, {place_dir[1]:+.3f}) "
+          f"pitch {a.place_pitch:g} | stack direction ({pick_dir[0]:+.3f}, {pick_dir[1]:+.3f}) pitch {a.pick_pitch:g}")
+    print_plan(plan, recipe)
+    if a.dry_run:
+        bad = check_plan(plan, LAST_REAL_BOX, recipe)
+        print("\n".join(["PROBLEMS (box = the one last used on the robot, 28 Nov):"] + bad) if bad else
+              "dry run: plan is inside the box last used on the robot (28 Nov); nothing moved")
+        return 1 if bad else 0
+
+    if kind == "fake":  # the fake's box is the module default (z >= 50); the real one was widened for the stack
+        from paving.robot import fake
+        fake.LIMITS.update(LAST_REAL_BOX)
+    robot = connect(fake=(kind == "fake"), sim=True if kind == "sim" else False)
+    try:
+        bad = check_plan(plan, workspace_box(robot), recipe)
+        if bad:
+            print("\n".join(["PLAN REFUSED, nothing moved:"] + bad))
+            return 1
+        st = robot.state()
+        if not st.ready_to_move:
+            print(f"robot not ready: {st.ctrl_state}, mode {st.op_mode}, RAPID running={st.rapid_running}")
+            return 1
+        held_check = held_ask if (a.held_check or ("ask" if a.real else "auto")) == "ask" else held_auto
+        confirm = (lambda text: input(text).strip().lower() == "y") if a.real else None
+        here = robot.pose()
+        print(f"tool now at ({here.x:.0f}, {here.y:.0f}, {here.z:.0f}); first move: straight up to z "
+              f"{plan[0]['carry_z']:.0f}, then a joint move to above the pick spot" if plan else "nothing to do")
+        log_path = LOG_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
+        log = run(robot, plan, recipe, held_check, confirm, log_path,
+                  meta={"robot": kind, "args": {k: str(v) for k, v in vars(a).items()}})
+        print(f"{log['placed']} of {len(plan)} stones placed, result: {log['result']}; log {log_path}")
+        return 0 if log["result"] == "done" else 2
+    finally:
+        robot.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
