@@ -26,6 +26,9 @@ The PC never moves the arm directly. It writes a target into RAPID variables ove
 | `python3 -s scripts/status.py --fake` | Same, against the fake robot |
 | `python3 -s scripts/demo_square.py` | Moves a 50 mm square on the fake robot |
 | `python3 -s scripts/demo_square.py --real` | Same on the GoFa, asks before every move |
+| `python3 -s scripts/vacuum_test.py signals` | Lists the controller's digital outputs. Read-only. |
+| `python3 -s scripts/vacuum_test.py use <DO>` | Sets which output drives the vacuum valve (restarts `PavingMain`, asks first) |
+| `python3 -s scripts/vacuum_test.py pulse` | Vacuum on for 3 s, then off. The arm doesn't move. Asks first. |
 
 ## Sharing the robot with other teams
 

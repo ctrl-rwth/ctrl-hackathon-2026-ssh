@@ -118,6 +118,35 @@ class ABBRobot:
         if status < 0:
             raise RobotError(self.read("status_msg").strip('"'))
 
+    # ---- I/O (the PC only reads signals; RAPID switches the vacuum output)
+    def io_signals(self) -> list[dict]:
+        """All I/O signals on the controller: name, type (DI, DO, ...), value and title (network/device/name)."""
+        signals, path, seen = [], "/rw/iosystem/signals?start=0&limit=100", set()
+        while path and path not in seen and len(seen) < 100:
+            seen.add(path)
+            d = self.rws.get(path)
+            for s in d.get("_embedded", {}).get("resources") or d.get("state") or []:
+                signals.append({"name": s.get("name", ""), "type": s.get("type", ""),
+                                "value": s.get("lvalue", ""), "title": s.get("_title", "")})
+            href = d.get("_links", {}).get("next", {}).get("href")
+            path = None if not href else href if href.startswith("/") else "/rw/iosystem/" + href
+        return signals
+
+    def io_value(self, name: str) -> str:
+        for s in self.io_signals():
+            if s["name"] == name:
+                return s["value"]
+        raise RobotError(f"no I/O signal called {name}")
+
+    def set_vacuum_signal(self, name: str) -> None:
+        """Tells PavingServer which digital output drives the vacuum valve. PavingMain reads it only when it
+        starts, so this stops the program and puts the program pointer back to PavingMain. Start it again after."""
+        if self.state().rapid_running:
+            self.stop_program()
+        with self.rws.edit_rights():
+            self.rws.post(f"{self.sym}/vacuum_signal/data", {"value": f'"{name}"'})
+        self.pp_to_routine()
+
     def set_limits(self, x: tuple, y: tuple, z: tuple) -> None:
         """Workspace box (mm, base frame) that PavingServer checks every target against."""
         values = {"lim_xmin": x[0], "lim_xmax": x[1], "lim_ymin": y[0], "lim_ymax": y[1],
