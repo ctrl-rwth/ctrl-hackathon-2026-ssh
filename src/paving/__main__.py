@@ -4,7 +4,19 @@ import sys
 
 from . import capture, cli, plan, run, sim_demo
 
+def camera_plan(argv=None):
+    from .plan2 import main
+    return main(argv)
+
+
+def camera_run(argv=None):
+    from .run2 import main
+    return main(argv)
+
+
 COMMANDS = {
+    "plan2": (camera_plan, "Plan one camera-guided stone from recorded views."),
+    "run2": (camera_run, "Replay camera discovery or run a supervised live cycle."),
     "status": (cli.status, "Read the controller state and tool position."),
     "setup": (cli.setup, "Install, start, or unload the RAPID module."),
     "positions": (cli.positions, "List, save, or revisit taught poses."),

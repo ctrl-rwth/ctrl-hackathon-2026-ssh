@@ -1,6 +1,23 @@
 # Run 2 — camera-guided paving field runbook
 
-**28 November 2026.** Use this runbook to test the [camera-guided paving plan](plan2.md). The recorded-scan commands below work in the shared checkout today. The two-setup preview and physical cycle describe commissioning steps for the proposed integration. There is currently no end-to-end Plan 2 command.
+**28 November 2026.** Use this runbook to test the [camera-guided paving plan](plan2.md). The recorded-scan commands below work in the shared checkout today. The shared launcher now exposes `plan2` for recorded views and `run2` for replay, supervised live camera discovery and one optional placement. The physical procedure below still needs commissioning on the robot.
+
+### Run the camera-guided planner
+
+From the repository root, replay the two existing pile scans. Use the verified marker coordinates and joint requirement for a real scene. The example values below exercise the pile-only recording.
+
+```sh
+vlad/.venv/bin/python scripts/paving.py plan2 --marker-xy 0 0 --joint-mm 3 \
+  --view pile=data/johan-handeye/scan1.npz --view close=data/johan-handeye/scan2.npz
+```
+
+Exit code 2 is expected for this pair. It contains no bed view and the close scan fails the grip checks. Add a matching `--view bed=FILE.npz` and appropriate close observations from the **same parking position** to preview a complete target. Each run writes a unique directory under `data/runs/plan2/` containing overlays and `report.json`. New live scans retain their camera calibration beside the recording. Older wrist recordings use the calibration supplied via `--handeye`.
+
+For live discovery, use `run2 --live` with view sources such as `--view overview=current`, `--view bed=board_view`, `--view pile=stack_view_high` and `--view close=candidate`. Supply `--marker-xy X Y` and `--joint-mm MM` as above. Named poses are observation options for the operator to review at this parking position. `candidate` computes the close wrist view from an observed stone. The planner selects among supplied views, allows one stationary retry for a missing observation and stops at `--max-views`. The operator reviews each wrist path. A blocked path ends the attempt. Camera-only live discovery can move the wrist.
+
+To use the fixed head, pass `--view overview=wide --wide-calibration FILE.json`. The file supplies that head’s RGB and depth ports (`port_2d`, `port_3d`), `camera_ip`, fisheye intrinsics (`lens_fisheye.K`, `lens_fisheye.D`), camera-to-base rotation and translation (`T_base_cam.R`, `T_base_cam.t_m` in metres), and `rgb_lens_info`, the path to that head’s RGB extrinsic calibration. The wrist-only route uses the existing wrist calibration.
+
+After the two-setup preview passes, `run2 --live --execute --inspection-view NAME` enables one operator-confirmed motion cycle followed by a fresh wrist scan. Use an observation pose with a view of the slot and its neighbor. Inspection records surface heights and the apparent dark joint width near both ends when the image resolves both edges. Chamfers and shadows affect those estimates. Compare them with the physical gauge. Replay accepts a separate `--inspection-scan FILE.npz` from the same setup to exercise inspection offline.
 
 ### 1. Replay the stack reader now
 

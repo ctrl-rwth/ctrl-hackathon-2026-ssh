@@ -400,7 +400,8 @@ def annotate(scan: Scan, stones: list, z: float, path: Path) -> None:
 
 
 # ---------------------------------------------------------------- camera (lazy: only on the computer at the robot)
-def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None = None) -> Scan:
+def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None = None,
+              *, fixed_pose: Pose | None = None, lens_info: Path | None = None) -> Scan:
     """One 2D picture and one depth frame from the wrist head, with the robot pose read at that moment."""
     import cv2
     from ifm3dpy.device import O3R
@@ -419,13 +420,13 @@ def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None 
         return f
 
     time.sleep(0.8)                                            # let the arm settle
-    p = robot.pose()
+    p = fixed_pose if fixed_pose is not None else robot.pose()
     o3r = O3R(s["camera_ip"])
     img = cv2.imdecode(np.asarray(frame(o3r, s["port_2d"], [buffer_id.JPEG_IMAGE]).get_buffer(buffer_id.JPEG_IMAGE), dtype=np.uint8), cv2.IMREAD_COLOR)
     f3 = frame(o3r, s["port_3d"], [buffer_id.XYZ, buffer_id.RADIAL_DISTANCE_IMAGE])
     xyz = np.asarray(f3.get_buffer(buffer_id.XYZ), dtype=np.float32)
     dist = np.asarray(f3.get_buffer(buffer_id.RADIAL_DISTANCE_IMAGE), dtype=np.float32)
-    e = json.loads(first_file(LENS_INFO_CANDIDATES).read_text())["extrinsic_optic_to_user"]     # 3D points -> colour camera frame
+    e = json.loads((lens_info or first_file(LENS_INFO_CANDIDATES)).read_text())["extrinsic_optic_to_user"]     # 3D points -> colour camera frame
     Re = cv2.Rodrigues(np.array([e["rot_x"], e["rot_y"], e["rot_z"]]))[0]
     P = (xyz[dist > 0.05].reshape(-1, 3) - np.array([e["trans_x"], e["trans_y"], e["trans_z"]])) @ Re
     if save_dir is not None:
