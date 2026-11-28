@@ -120,7 +120,10 @@ def test_auto_inspection_pose_places_the_optical_center_over_the_slot():
 
 @pytest.mark.parametrize(('after_changes', 'motion_failure', 'expected_status', 'motions'), [
     ([{'offset': (8, 0)}, {'offset': (-7, 0)}, {}], None, 'depth inspection; verified', 3),
+    ([{'offset': (8, 0)}, {'offset': (-7, 0)}, {'offset': (9, 0)}, {}],
+     None, 'depth inspection; verified', 4),
     ([{'offset': (8, 0)}] * 4, None, 'correction limit reached', 4),
+    ([{'offset': (8, 0)}, {'occluded': True}], None, 'depth inspection; inconclusive', 2),
     ([{'offset': (8, 0)}], 'not held', 'motion incomplete', 2),
     ([{'offset': (8, 0), 'blocked': True}], None, 'correction withheld', 1),
 ])
@@ -166,7 +169,12 @@ def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatc
     code = run2.execute_placement(robot, planner, reference, ref_pose, {}, (2, 1, 5), tmp_path, report, lambda: None)
     assert code == (0 if expected_status.endswith('verified') else 2)
     assert report['result'] == expected_status
-    assert len(issued) == motions == len(report['placement_attempts'])
+    attempts = report['placement_attempts']
+    assert len(issued) == motions == len(attempts)
+    assert [event['attempt'] for event in attempts] == list(range(1, motions + 1))
+    inspections = [event['inspection'] for event in attempts if 'inspection' in event]
+    assert len(inspections) == len(after_changes)
+    assert report['inspection'] == inspections[-1]
     assert issued[0]['pick'] == initial['pick']
     for attempt, target in enumerate(issued[1:]):
         expected_x = 100 + after_changes[attempt]['offset'][0]
