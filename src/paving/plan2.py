@@ -9,7 +9,7 @@ import numpy as np
 
 from . import pile_model, plan, stack
 from .robot import Pose
-from .run import FIRST_TOUCH_ABOVE_PRESSED, Recipe, check_plan
+from .run import FIRST_TOUCH_ABOVE_PRESSED, SET_DOWN_SLOW_MM, Recipe, check_plan
 
 
 @dataclass
@@ -502,8 +502,11 @@ class Planner:
             x, y = stack.tool_xy(top[:2], yaw, settings)
             place = Pose(float(x), float(y), float(top[2]) + contact_offset + FIRST_TOUCH_ABOVE_PRESSED,
                          stack.turn_z(self.reference.q, yaw), self.reference.conf)
+            # A misplaced underside can meet the top of a neighbour a full brick height before seating.
+            guarded_descent = stone['height_mm'] + SET_DOWN_SLOW_MM
+            carry_z = max(pick.z + FIRST_TOUCH_ABOVE_PRESSED + 150, place.z + max(150, guarded_descent))
             t = dict(stone=stone['laying_order'], pick=pick, place=place, column=0, layer=grip.layer,
-                     carry_z=max(pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z) + 150)
+                     carry_z=carry_z, guarded_descent_mm=guarded_descent)
             problems = check_plan([t], self.box, Recipe())
             if not problems:
                 return t
@@ -557,7 +560,8 @@ class Planner:
         in_slot = np.all(np.abs(uv) <= dims / 2 + self.joint, axis=1)
         if np.any(in_slot & ~self.brick_points(local, measurement) & (local[:, 2] > reference.ground + 12)):
             raise ValueError('depth shows an obstruction in the corrected slot')
-        carry_z = max(place.z, pick.z + FIRST_TOUCH_ABOVE_PRESSED) + 150
+        guarded_descent = self.target.get('guarded_descent_mm', 0)
+        carry_z = max(pick.z + FIRST_TOUCH_ABOVE_PRESSED + 150, place.z + max(150, guarded_descent))
         target = {**self.target, 'pick': pick, 'place': place, 'carry_z': carry_z, 'layer': 0}
         problems = check_plan([target], self.box, Recipe())
         if problems:

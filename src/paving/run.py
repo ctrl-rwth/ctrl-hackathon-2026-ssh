@@ -49,17 +49,35 @@ LOG_DIR = RUNS / "lay_row"
 SET_DOWN_FROM = "paving.run.set_down"
 
 FIRST_TOUCH_ABOVE_PRESSED = 17.0     # mm: a hanging block is seated when the tool is this far above the pressed height
+SET_DOWN_SLOW_MM = 30.0
+SET_DOWN_POSITION_TOL_MM = 2.0
 
 
-def set_down(robot, x, y, touch_z, q, conf):
-    """Gentle set-down of a held block: fast only while clearly in the air, the last 30 mm at 5 mm/s, stop at
-    the height where the block is seated (no pressing), then suction off. On 28 Nov a 30 mm/s approach to
-    14 mm above the pressed height hit the stack with the block and triggered the robot's collision stop."""
+def set_down(robot, x, y, touch_z, q, conf, *, slow_descent_mm=SET_DOWN_SLOW_MM,
+             before_descent=None, before_release=None):
+    """Lower a held block to its seated height and release after any required checks."""
     seat = touch_z + FIRST_TOUCH_ABOVE_PRESSED
-    if robot.pose().z > seat + 32:
-        robot.move(Pose(x, y, seat + 30, q, conf), speed=30, linear=True)
+    approach = seat + slow_descent_mm
+
+    def require_position(z, stage):
+        actual = robot.pose()
+        if not math.dist((actual.x, actual.y, actual.z), (x, y, z)) <= SET_DOWN_POSITION_TOL_MM:
+            raise RobotError(f"set-down did not reach its {stage} position")
+
+    if robot.pose().z > approach + SET_DOWN_POSITION_TOL_MM:
+        robot.move(Pose(x, y, approach, q, conf), speed=30, linear=True)
+    if before_descent is not None:
+        require_position(approach, "approach")
+        before_descent()
+        if slow_descent_mm > SET_DOWN_SLOW_MM:
+            near_seat = seat + SET_DOWN_SLOW_MM
+            robot.move(Pose(x, y, near_seat, q, conf), speed=5, linear=True)
+            require_position(near_seat, "final approach")
     robot.move(Pose(x, y, seat, q, conf), speed=5, linear=True)
     time.sleep(0.5)
+    if before_release is not None:
+        require_position(seat, "seated")
+        before_release()
     robot.vacuum(False)
     time.sleep(1.0)
 
@@ -234,17 +252,29 @@ def go_above(robot, target: Pose, carry_z: float, recipe: Recipe, holding: bool,
     steps("joint move at carry height", lambda: robot.move(_at(target, carry_z), speed=speed, linear=False))
 
 
-def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dict, sleep=None) -> None:
+def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dict, sleep=None,
+              *, confirm=None) -> None:
     """One stone: pick, held-check, carry, set down. Raises NotHeld (after putting the gripper back down and
     switching suction off there) if the check fails. status["holding"] tells the caller whether suction is on
     with (possibly) a stone, e.g. after a RobotError."""
     pk, pl, carry_z = t["pick"], t["place"], t["carry_z"]
     sleep = sleep or time.sleep
+    slow_descent = t.get("guarded_descent_mm")
+    if slow_descent is not None and confirm is None:
+        raise Stopped("guarded placement requires an operator to confirm descent and seating")
 
     def steps(name, fn):
         t0 = time.time()
         fn()
         rec["steps"].append({"step": name, "s": round(time.time() - t0, 2)})
+
+    def check_placement(key, question):
+        try:
+            rec[key] = bool(confirm(f"stone {t['stone']}: {question} [y/N] "))
+        except EOFError:
+            rec[key] = False
+        if not rec[key]:
+            raise Stopped(f"stone {t['stone']}: {key.replace('_', ' ')} not confirmed")
 
     go_above(robot, pk, carry_z, recipe, False, steps)
     steps("suction off (gripper empty, before going down)", lambda: robot.vacuum(False))
@@ -268,8 +298,19 @@ def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dic
         steps("lift (empty)", lambda: robot.move(_at(pk, pk.z + recipe.hover), speed=recipe.lift_speed, linear=True))
         raise NotHeld(f"stone {t['stone']} not held after the lift")
     go_above(robot, pl, carry_z, recipe, True, steps)
+    checks = {}
+    if slow_descent is not None:
+        rec["guarded_descent_mm"] = slow_descent
+        checks = {
+            "slow_descent_mm": slow_descent,
+            "before_descent": lambda: check_placement(
+                "descent", "Brick level and aligned over a clear slot? Lower?"),
+            "before_release": lambda: check_placement(
+                "seating", "Brick resting flat on the bedding and clear of neighbours? Release suction?"),
+        }
     # set_down takes the pressed height of a pick and stops 17 mm above it = our taught seated height
-    steps("set down and release", lambda: set_down(robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf))
+    steps("set down and release", lambda: set_down(
+        robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf, **checks))
     status["holding"] = False
     steps("lift after release", lambda: robot.move(_at(pl, pl.z + recipe.retreat), speed=recipe.lift_speed, linear=True))
 
@@ -281,7 +322,7 @@ def _pose_dict(p: Pose) -> dict:
 def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, confirm=None, log_path: Path | None = None,
         meta: dict | None = None, sleep=None, out=print, pick_provider=None, box: dict | None = None,
         *, raise_after: bool = True) -> dict:
-    """Lays the stones of `plan`. confirm(text) -> bool is asked before every stone (None = do not ask).
+    """Lays the stones of `plan`. confirm(text) -> bool is asked before every stone and at guarded placement checks.
     pick_provider(robot, t) -> Pose or None replaces the planned pick pose of each stone just before it is
     picked (the camera reading the stack: see stack.py); None stops the run. Its pose is checked against `box`.
     With raise_after=False the final release ends at the normal retreat height.
@@ -325,7 +366,7 @@ def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, conf
                 out(f"stone {t['stone']}: camera pick at ({found.x:.0f}, {found.y:.0f}, {found.z:.0f})")
             t0 = time.time()
             try:
-                lay_stone(robot, t, recipe, held_check, rec, status, sleep)
+                lay_stone(robot, t, recipe, held_check, rec, status, sleep, confirm=confirm)
                 rec["result"] = "placed"
             except BaseException as e:
                 rec["result"] = f"{type(e).__name__}: {e}"

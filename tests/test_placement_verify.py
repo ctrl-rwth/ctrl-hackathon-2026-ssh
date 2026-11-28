@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from src.paving import placement_verify, plan2, run2, stack
-from src.paving.robot import Pose
+from src.paving.robot import Pose, RobotError, fake
 from src.paving.run import LAST_REAL_BOX
 
 
@@ -135,7 +135,7 @@ def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatc
     yaw = -90
     place = Pose(*stack.tool_xy([100, 100], yaw, stack.SITE), 62, stack.turn_z(ref_pose.q, yaw))
     initial = {'stone': 7, 'pick': Pose(-350, 100, -100), 'place': place,
-               'column': 0, 'layer': 0, 'carry_z': 250}
+               'column': 0, 'layer': 0, 'carry_z': 250, 'guarded_descent_mm': 108}
     planner = plan2.Planner({}, (0, 0), ref_pose, stack.SITE, 3, LAST_REAL_BOX,
                             frame=FRAME, target=initial, slots=[(STONE, -78)])
     reference = planner.placement_reference(before)
@@ -181,6 +181,7 @@ def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatc
         assert target['pick'].x == pytest.approx(expected_x, abs=1.5)
         assert target['pick'].z == pytest.approx(45)
         assert target['place'] == place
+        assert target['guarded_descent_mm'] == initial['guarded_descent_mm']
 
 
 def test_run2_replays_same_view_without_robot(tmp_path, monkeypatch):
@@ -223,6 +224,106 @@ def test_run2_selects_empty_wrist_reference():
     assert reference.scan is before
     assert repeat is pose
     assert run2.choose_inspection_reference(planner, observations, 'wrong_view') is None
+
+
+@pytest.mark.parametrize(('scenario', 'motion_result'), [
+    ('normal', 'done'),
+    ('within_position_tolerance', 'done'),
+    ('decline_descent', 'stopped by operator'),
+    ('decline_release', 'stopped by operator'),
+    ('no_release_confirmation', 'stopped by operator'),
+    ('controller_stop', 'robot error'),
+    ('short_approach', 'robot error'),
+    ('short_move', 'robot error'),
+])
+def test_run2_guarded_placement_releases_only_after_seating(tmp_path, monkeypatch, scenario, motion_result):
+    before = scan(STONE, present=False)
+    after = scan(STONE)
+    view = Pose(*before.tool, before.q)
+    pickup = stack.Stone(-450., -100., 0., True, -145., 0, -145., 1., yaw=0.)
+    planner = plan2.Planner({}, (0, 0), view, stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, slots=[(STONE, -78)], pickup=pickup)
+    planner.target = planner.build_target()
+    reference = planner.placement_reference(before)
+    seat = planner.target['place']
+    final_approach = seat.moved(dz=30)
+
+    class PlacementRobot(fake.FakeRobot):
+        def move(self, target, **kwargs):
+            if self._vacuum and target == final_approach:
+                if scenario == 'controller_stop':
+                    raise RobotError('controller stopped during descent')
+                if scenario == 'short_approach':
+                    target = target.moved(dz=8)
+            if self._vacuum and target == seat and scenario in ('short_move', 'within_position_tolerance'):
+                target = target.moved(dz=8 if scenario == 'short_move' else 1)
+            super().move(target, **kwargs)
+
+    robot = PlacementRobot(start=Pose(-600., -100., 300.), time_scale=0., verbose=False)
+    questions = []
+
+    def ask(message):
+        questions.append((message, robot.pose().z))
+        if 'Lower?' in message:
+            return scenario != 'decline_descent'
+        if 'Release suction?' in message:
+            assert robot.log[-1][0] == 'move'
+            if scenario == 'no_release_confirmation':
+                raise EOFError
+            return scenario != 'decline_release'
+        return True
+
+    inspection = []
+
+    def capture(*args):
+        inspection.append(after)
+        return after
+
+    monkeypatch.setattr(fake, 'LIMITS', LAST_REAL_BOX)
+    monkeypatch.setattr(run2.run.time, 'sleep', lambda *_: None)
+    monkeypatch.setattr(run2.run, 'held_ask', lambda *_: True)
+    monkeypatch.setattr(run2, 'ask', ask)
+    monkeypatch.setattr(run2, 'reviewed_move', lambda *_: None)
+    monkeypatch.setattr(run2, 'stable_capture', capture)
+    report = {'views': []}
+
+    code = run2.execute_placement(robot, planner, reference, view, {}, (2, 1, 5), tmp_path, report, lambda: None)
+
+    assert report['motion_result'] == motion_result
+    assert len(report['placement_attempts']) == 1
+    guarded_height = seat.z + STONE['height_mm'] + 30
+    assert next(z for message, z in questions if 'Lower?' in message) == pytest.approx(guarded_height)
+    motion = json.loads((tmp_path / 'motion.json').read_text())
+    vacuum_commands = [event[1] for event in robot.log if event[0] == 'vacuum']
+    if motion_result == 'done':
+        assert code == 0 and report['inspection']['status'] == 'verified'
+        assert vacuum_commands == [False, True, False]
+        assert motion['stones'][0]['seating'] is True
+        assert len(inspection) == 1
+    else:
+        assert code == 2 and report['result'] == 'motion incomplete'
+        assert vacuum_commands == [False, True]
+        assert motion['suction_left_on']
+        assert not inspection
+        if scenario in ('decline_descent', 'controller_stop', 'short_approach', 'short_move'):
+            assert not any('Release suction?' in message for message, _ in questions)
+        if scenario in ('decline_descent', 'controller_stop', 'short_approach'):
+            assert not any(event[0] == 'move' and event[1] == seat for event in robot.log)
+
+
+@pytest.mark.parametrize(('edge_distance', 'empty'), [(2., False), (4., True)])
+def test_run2_depth_checks_neighbor_overlap_before_pickup(edge_distance, empty):
+    before = scan(STONE, present=False)
+    neighbor_y = STONE['y_mm'] + STONE['width_mm'] / 2 + edge_distance
+    before.B = np.vstack([before.B, [STONE['x_mm'], neighbor_y, 0.]])
+    view = Pose(*before.tool, before.q)
+    planner = plan2.Planner({}, (0, 0), view, stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target={'stone': 7}, slots=[(STONE, -78)])
+    if empty:
+        assert planner.placement_reference(before).ground == -78
+    else:
+        with pytest.raises(ValueError, match='slot and its margin are empty'):
+            planner.placement_reference(before)
 
 
 def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monkeypatch):
