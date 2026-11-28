@@ -473,8 +473,8 @@ def main():
     ap.add_argument("--cup-offset", type=float, nargs=2, default=(30.0, 0.0), metavar=("ACROSS", "ALONG"),
                     help="cup-pair centre minus tool0 in the block frame at yaw 0, mm. Measured by Vlad, 28 Nov: cup plate "
                          "192 mm long, both cups (55 mm, 135 apart) pushed to its ends and against the upright that "
-                         "sits on the flange, so ACROSS = upright thickness + 27.5 (about 30) and ALONG = 0 if the "
-                         "bracket is centred on the flange. The old +10 along was a hand-placement record, and the "
+                         "sits on the flange, so ACROSS = upright thickness + 27.5 (about 30) and ALONG = 0 (bracket "
+                         "checked centred on the flange). The old +10 along was a hand-placement record, and the "
                          "28 Nov camera grab that used it landed off-centre along the block")
     ap.add_argument("--max-yaw", type=float, default=30.0, help="largest wrist turn from the taught orientation")
     ap.add_argument("--max-tilt", type=float, default=4.0, help="largest tilt of the block top, deg")
