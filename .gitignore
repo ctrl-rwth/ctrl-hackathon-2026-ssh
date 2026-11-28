@@ -52,6 +52,7 @@ Thumbs.db
 
 # --- Team agent log (runtime, shared via the host filesystem) ---
 .ai/archive/
+.ai/log.md
 .ai/now.md
 .ai/.now.json
 .ai/sessions/

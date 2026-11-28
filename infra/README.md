@@ -67,8 +67,9 @@ Git works out of the box: `git pull` / `git push` in the shared checkout use a t
 on the host, so you need no GitHub access of your own. Your commits are signed
 `<username> <<username>@ctrlteam.local>` — change it with `git config --global user.name/user.email`.
 
-Your own working space is the folder named after you at the repo root (`/<your-username>/`);
-main code goes in `src/` (see `AGENTS.md`).
+Your own working space is the folder named after you at the repo root (`/<your-username>/`).
+For the hackathon, run the paving demo from [`johan/paving/`](../johan/paving/README.md).
+See [the integration plan](../src/README.md) and [the team rules](../AGENTS.md).
 
 ## 3. Host — one-time setup (already done; for re-runs)
 
@@ -114,11 +115,14 @@ Updates appear when an agent **finishes** a turn, not while it is still working.
 
 | File | What | In git |
 |---|---|---|
-| `.ai/log.md` | One entry per finished agent turn: who, tool, prompt, files, commands, reply/Handoff, session link. Newest first, latest 50 entries. | yes |
+| `.ai/log.md` | One entry per finished agent turn: who, tool, prompt, files, commands, reply/Handoff, session link. Newest first, latest 50 entries. | no |
 | `.ai/archive/` | Older log entries by month, newest first | no |
 | `.ai/now.md` | Who is working / idle right now | no |
 | `.ai/sessions/` | Full conversations, one per person+session: `.md` readable for people, `.jsonl` raw for agents (secrets redacted) | no |
 | `.ai/hooks/agent_log.py` | The hook (Claude: `.claude/settings.json`, Codex: `.codex/hooks.json`) | yes |
+
+The live log stays on the shared Mac. Hooks create it on the first finished agent turn if the file is absent.
+Use catch-up from the shared checkout to read it.
 
 Hook problems never interrupt the agent; they're written to `.ai/.hook-errors.log`.
 Redaction catches common key/token formats, not everything — don't paste secrets into prompts.
