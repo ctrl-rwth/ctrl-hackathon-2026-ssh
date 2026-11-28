@@ -11,9 +11,18 @@ Start with the [current challenge brief](challenge.md) for team decisions, hardw
 - [Hugging Face dataset landing page, access request and terms](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026)
 - [Paving challenge data folder](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026/tree/main/challenges/paving-the-way) · [Paving dataset README](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026/blob/main/challenges/paving-the-way/README.md). The files require approved dataset access.
 
+## Doosan programming and control
+
+The **Doosan M1013** was the alternative arm. Its nameplate lists 1300 mm reach, 33 kg arm mass and 10 kg maximum payload. Doosan's ROS 2 examples use `model:=m1013`. These references are available if the team returns to that setup.
+
+- Model specifications for payload, reach, arm mass and tool I/O. [M1013 user manual](https://manual.doosanrobotics.com/en/user-manual/3.3.0/1-m-h-series/m1013)
+- Official driver with support for a virtual controller. [Doosan ROS 2 repository](https://github.com/DoosanRobotics/doosan-robot2) · [Jazzy Python API](https://doosanrobotics.github.io/doosan-robotics-ros-manual/jazzy/python_api.html) · [Humble docs](https://doosanrobotics.github.io/doosan-robotics-ros-manual/humble/)
+- Doosan Robot Language and its programming environment. [DRL manual with version selector](https://manual.doosanrobotics.com/en/programming-manual/3.7.0/publish) · [DART-Studio real and virtual program runs](https://manual.doosanrobotics.com/en/dart-studio/3.4.0/publish/run-a-program)
+- Doosan's controller library. [DRFL API docs](https://doosanrobotics.github.io/doosan-robotics-api-manual/) · [API-DRFL repository](https://github.com/DoosanRobotics/API-DRFL)
+
 ## Simulation and robot references
 
-The kickoff starter kit models the ABB GoFa on the Husky in Gazebo with ROS 2 Humble, MoveIt and RViz. Use it as a reference for that setup while the team selects a replacement arm and its simulator.
+The kickoff starter kit models the ABB GoFa on the Husky in Gazebo with ROS 2 Humble, MoveIt and RViz. The Doosan arm has separate simulation options.
 
 - [SMAROBIX starter repository](https://github.com/smarobix/ctrl-hackathon-2026-kit) · [Husky–GoFa setup and example](https://github.com/smarobix/ctrl-hackathon-2026-kit/blob/main/husky-gofa/README.md) · [Dockerfile](https://github.com/smarobix/ctrl-hackathon-2026-kit/blob/main/husky-gofa/Dockerfile)
 - [ROS 2 Humble installation docs](https://docs.ros.org/en/humble/Installation.html) · [ROS 2 Humble source manifest](https://github.com/ros2/ros2/tree/humble) (for a separate ROS environment or source reference)
@@ -22,7 +31,7 @@ The kickoff starter kit models the ABB GoFa on the Husky in Gazebo with ROS 2 Hu
 
 ## ABB GoFa programming and API
 
-ABB integration is paused. These links document the earlier RobotStudio, RAPID and RWS approach. [Current arm status](challenge.md#current-setup)
+ABB GoFa is the current arm. These links cover RobotStudio, RAPID and the proposed RWS connection from the Mac. [Mac connection checklist](challenge.md#mac-connection-checklist)
 
 - ABB's desktop environment for RAPID programming and virtual-controller testing. [RobotStudio Desktop](https://www.abb.com/global/en/areas/robotics/products/software/robotstudio-suite/robotstudio-desktop) · [RobotStudio product and downloads](https://one.robotics.abb.com/en/software/p/RobotStudio) · [Get started in 30 minutes](https://www.abb.com/global/en/areas/robotics/products/software/robotstudio-suite/robotstudio-tutorials)
 - ABB's controller API. Select the lab's RobotWare version. [Robot Web Services version selector](https://robotwebservices.robotics.abb.com/) · [RWS getting started](https://robotwebservices.robotics.abb.com/introduction?parent=Getting+started) · [RWS 2.0 RAPID API](https://developercenter.robotstudio.com/api/RWS/?urls.primaryName=RAPID+Service)

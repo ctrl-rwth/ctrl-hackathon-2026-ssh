@@ -1,8 +1,8 @@
 # How to win the robotic paving challenge — research synthesis
 
 2026-11-27 · Claude web research run (multi-agent workflow) · for the team, internal.
-Brief: [docs/challenge.md](challenge.md). Detail and every source URL live in the five research
-files; this report points to them as **[R1]–[R5]** with a section number:
+Use the [current challenge brief](challenge.md) for confirmed hardware, scoring and deliverables.
+This synthesis reflects the information available before kickoff. Its **[R1]–[R5]** references point to the detailed research files in the shared checkout's local-only `docs/ai/` folder.
 
 - [R1] [prior art](ai/2026-11-27-paving-research/research/01-prior-art.md)
 - [R2] [hardware & ROS 2](ai/2026-11-27-paving-research/research/02-hardware-ros2.md)
@@ -10,7 +10,7 @@ files; this report points to them as **[R1]–[R5]** with a section number:
 - [R4] [paving domain rules](ai/2026-11-27-paving-research/research/04-paving-domain.md)
 - [R5] [win strategy, dataset, pitch](ai/2026-11-27-paving-research/research/05-win-strategy.md)
 
-A separate ERC Deep Research run (NotebookLM, run id `28fddd47-b4aa-45d4-b936-ee2d69b6bb89`, private to nicolaslee) on the same questions is still running; compare when it lands.
+The companion [ERC Deep Research report](deep-research2.md) is available for comparison.
 
 ---
 
