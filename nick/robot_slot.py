@@ -109,7 +109,7 @@ def command_card(folder, s):
 
 
 def compare_pick(folder, far, close):
-    """Run both offline readers on the same recorded wrist images and depth."""
+    """Compare grip readers and model two-view brick poses from the same wrist scans."""
     handeye = ROOT / 'johan/paving/calibration/handeye.json'  # fixed in Vlad's reader
     calibration = json.loads(handeye.read_text())
     far, close = far.resolve(), close.resolve()
@@ -134,6 +134,8 @@ def compare_pick(folder, far, close):
                      '--handeye', str(handeye)],
         'detector': [str(ROOT/'vlad/block_detection/pick_pipeline.py'), '--far', str(far.with_suffix('')),
                      '--close', str(close.with_suffix('')), '--out', str(out/'detector')],
+        'pile-model': [str(ROOT/'nick/pile_pose.py'), '--far', str(far), '--close', str(close),
+                       '--out', str(out/'pile-model')],
     }
     failures = []
     for name, args in commands.items():
