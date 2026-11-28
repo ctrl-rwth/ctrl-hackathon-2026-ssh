@@ -49,9 +49,10 @@ SPREAD = [(2, 1), (1, 2), (1, 3), (3, 1), (2, 2), (3, 3), (1, 4), (3, 2), (2, 3)
 
 # ---------------------------------------------------------------- labels and files
 def parse_label(text: str) -> tuple:
-    """'L1-R2-C3', 'l1 r2 c3', 'R2C3' (layer 1) -> (1, 2, 3)."""
-    t = text.upper().replace(" ", "").replace("-", "")
-    m = re.fullmatch(r"(?:L(\d+))?R(\d+)C(\d+)", t)
+    """'L1-R2-C3', 'l1 r2 c3', 'R2C3' (layer 1), and negatives such as 'L-1-R0-C4' or 'L1-R-1-C1' -> (layer, row, col).
+    Rows and layers count from the anchor (L1-R1-C1), so places on its other side get 0 or negative numbers."""
+    t = text.upper().replace(" ", "")
+    m = re.fullmatch(r"(?:L(-?\d+)-?)?R(-?\d+)-?C(-?\d+)", t)
     if not m:
         raise ValueError(f"not a stone label: {text!r} (use e.g. L1-R2-C3)")
     return (int(m.group(1) or 1), int(m.group(2)), int(m.group(3)))
@@ -114,18 +115,18 @@ def learn_grid(recs: list) -> dict | None:
     learned = []
     pts = [(lrc, np.array(r["tool"][:2])) for lrc, r in g.items() if lrc != (1, 1, 1)]
     rows = [(lrc, p) for lrc, p in pts if lrc[1] != 1 or lrc[2] == 1]
-    if any(lrc[2] == 1 and lrc[1] > 1 for lrc, _ in pts) and any(lrc[2] > 1 for lrc, _ in pts):
+    if any(lrc[1] != 1 for lrc, _ in pts) and any(lrc[2] != 1 for lrc, _ in pts):
         M = np.array([[lrc[1] - 1, lrc[2] - 1] for lrc, _ in pts], float)       # least squares over every set stone
         Y = np.array([p - A for _, p in pts])
         sol, *_ = np.linalg.lstsq(M, Y, rcond=None)
         u, v = sol[0], sol[1]
         learned = ["rows", "columns"]
-    elif any(lrc[2] == 1 and lrc[1] > 1 for lrc, _ in pts):
-        lrc, p = next((lrc, p) for lrc, p in pts if lrc[2] == 1 and lrc[1] > 1)
+    elif any(lrc[2] == 1 and lrc[1] != 1 for lrc, _ in pts):
+        lrc, p = next((lrc, p) for lrc, p in pts if lrc[2] == 1 and lrc[1] != 1)
         u = (p - A) / (lrc[1] - 1)
         learned = ["rows"]
-    if v is None and any(lrc[2] > 1 and lrc[1] == 1 for lrc, _ in pts):
-        lrc, p = next((lrc, p) for lrc, p in pts if lrc[2] > 1 and lrc[1] == 1)
+    if v is None and any(lrc[2] != 1 and lrc[1] == 1 for lrc, _ in pts):
+        lrc, p = next((lrc, p) for lrc, p in pts if lrc[2] != 1 and lrc[1] == 1)
         v = (p - A) / (lrc[2] - 1)
         learned.append("columns")
     if v is None:                                     # perpendicular to the rows, side not known yet

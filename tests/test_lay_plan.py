@@ -137,3 +137,68 @@ def test_command_line_calibrate_list_and_dry_run(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "left out" in out and " 497.5" in out
     assert lay_plan.main(common + ["lay", "row_pick", "--orders", "2-3", "--pick-dir-xy", "0", "-1", "--dry-run"]) == 0
+
+
+def observed_stone(order, grid_x, grid_y, state):
+    planned = stone(order, 100 * grid_x + 97.5, 100 * grid_y + 47.5)
+    planned.update(cx0=grid_x, cy0=grid_y, wc=2, hc=1)
+    sighting = {key: planned[key] for key in ("laying_order", "type", "x_mm", "y_mm", "angle_deg")}
+    return planned, dict(sighting, state=state)
+
+
+def test_local_candidates_require_an_observed_empty_slot_with_a_shared_edge():
+    stones, slots = zip(
+        observed_stone(1, 2, 0, "filled"),
+        observed_stone(2, 4, 1, "empty"),  # touches only a corner
+        observed_stone(3, 0, 0, "unknown"),
+        observed_stone(4, 4, 0, "empty"),
+        observed_stone(5, 6, 0, "empty"),  # next to an empty slot only
+    )
+    plan = {"by_order": {s["laying_order"]: s for s in stones}}
+    assert lay_plan.local_candidates(plan, {"frame": "vlad_bed_mm", "slots": slots}) == [stones[3]]
+
+
+def test_local_candidates_refuse_observations_from_a_different_layout():
+    planned, slot = observed_stone(1, 0, 0, "filled")
+    plan = {"by_order": {1: planned}}
+    with pytest.raises(ValueError, match="disagree"):
+        lay_plan.local_candidates(plan, {"frame": "vlad_bed_mm", "layout_check": {"state": "mismatch"}, "slots": [slot]})
+    with pytest.raises(ValueError, match="does not match"):
+        lay_plan.local_candidates(plan, {"frame": "vlad_bed_mm", "slots": [dict(slot, x_mm=12.5)]})
+
+
+def test_observation_selects_only_one_slot_inside_the_workspace(tmp_path, capsys, monkeypatch):
+    stones, slots = zip(
+        observed_stone(1, 4, 0, "filled"),
+        observed_stone(2, 6, 0, "empty"),  # x = 947.5 in the robot base
+        observed_stone(3, 2, 0, "empty"),
+        observed_stone(4, 4, 1, "empty"),
+    )
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps({"stones": stones}))
+    bed_file = tmp_path / "bed.json"
+    bed_file.write_text(json.dumps(dict(x0=250, y0=-700, yaw_deg=0, seat_z=-277,
+                                        ref_q=Q, ref_conf=CONF, ref_angle_deg=0)))
+    pos_file = tmp_path / "positions.json"
+    pos_file.write_text(json.dumps({"row_pick": vars(PICK)}))
+    obs_file = tmp_path / "observation.json"
+    obs_file.write_text(json.dumps({"bed": {"frame": "vlad_bed_mm", "slots": slots}}))
+    args = ["--plan", str(plan_file), "--bed", str(bed_file), "--positions", str(pos_file),
+            "lay", "row_pick", "--bed-observation", str(obs_file)]
+
+    assert lay_plan.main(args + ["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Selected order 3 from the visible patch" in out
+    assert "1 stones (plan orders [3])" in out
+
+    monkeypatch.setattr(lay_plan, "LOG_DIR", tmp_path / "runs")
+    assert lay_plan.main(args) == 0
+    log_path, = (tmp_path / "runs").glob("*.json")
+    log = json.loads(log_path.read_text())
+    assert log["placed"] == 1
+    assert log["meta"]["orders"] == [3]
+    assert log["meta"]["bed_observation"] == str(obs_file)
+
+    with pytest.raises(SystemExit) as incompatible:
+        lay_plan.main(args + ["--real"])
+    assert incompatible.value.code == 2
