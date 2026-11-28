@@ -334,7 +334,7 @@ def grasp_pose(centre, yaw, top_z, a, q_taught):
         zp = a.pressed_z + (top_z - a.layer_z)
         zc = zp + a.press
     else:
-        zc = top_z + a.lip_length
+        zc = top_z + a.depth_bias + a.lip_length
         zp = zc - a.press
     q = R_to_quat(Rz(yaw) @ quat_to_R(q_taught))
     return dict(x=round(float(tx), 1), y=round(float(ty), 1), z_contact=round(float(zc), 1),
@@ -457,16 +457,25 @@ def main():
     ap.add_argument("--replay-close", type=Path, default=REPO / "data/johan-handeye/scan2")
     ap.add_argument("--layer-z", type=float, default=-164.0,
                     help="expected stack top z: far-scan top view and the height when there is no close scan")
-    ap.add_argument("--lip-length", type=float, default=49.0,
-                    help="flange face -> uncompressed cup lip, mm. 49 = taught press on 28 Nov (tool z -119 on a "
-                         "top read at -164 = 45 mm) + 4 mm press; Johan's photo estimate 35-48. MEASURE IT")
+    ap.add_argument("--lip-length", type=float, default=71.5,
+                    help="tool0 (flange centre) straight down to the uncompressed cup lip, mm. Measured by Vlad, 28 Nov: "
+                         "the L-bracket's upright is 65 mm = flange diameter, so the cup plate is 32.5 mm below the "
+                         "flange centre; cup 39 mm from its mount to the lip")
+    ap.add_argument("--depth-bias", type=float, default=-22.5,
+                    help="added to the block top read from the close depth scan, mm. -22.5 makes the 28 Nov hand-taught "
+                         "press come out right (tool z -119 pressed 4 mm on a top read at -164): the camera reads the "
+                         "top about 22 mm too high, or the lip length is off. CHECK by touching a block once")
     ap.add_argument("--press", type=float, default=4.0, help="mm pushed into the 10 mm rubber bellows after touch")
     ap.add_argument("--cup-spacing", type=float, default=135.0, help="cup centre to centre, mm (measured)")
     ap.add_argument("--cup-diameter", type=float, default=55.0, help="cup lip diameter, mm (measured)")
     ap.add_argument("--pressed-z", type=float, default=None,
                     help="old way: taught tool z pressed on --layer-z, shifted by the measured top (overrides lip length)")
-    ap.add_argument("--cup-offset", type=float, nargs=2, default=(30.0, 10.0), metavar=("ACROSS", "ALONG"),
-                    help="block centre minus tool0 in the block frame at yaw 0, mm (along is UNPROVEN, +-15)")
+    ap.add_argument("--cup-offset", type=float, nargs=2, default=(30.0, 0.0), metavar=("ACROSS", "ALONG"),
+                    help="cup-pair centre minus tool0 in the block frame at yaw 0, mm. Measured by Vlad, 28 Nov: cup plate "
+                         "192 mm long, both cups (55 mm, 135 apart) pushed to its ends and against the upright that "
+                         "sits on the flange, so ACROSS = upright thickness + 27.5 (about 30) and ALONG = 0 if the "
+                         "bracket is centred on the flange. The old +10 along was a hand-placement record, and the "
+                         "28 Nov camera grab that used it landed off-centre along the block")
     ap.add_argument("--max-yaw", type=float, default=30.0, help="largest wrist turn from the taught orientation")
     ap.add_argument("--max-tilt", type=float, default=4.0, help="largest tilt of the block top, deg")
     ap.add_argument("--size-tol-long", type=float, default=22.0)
@@ -625,8 +634,9 @@ def main():
     log["grasp"] = g
     along, across = cup_fit(final["length_mm"], final["width_mm"], a)
     g["cup_margin_mm"] = {"along": along, "across": across}
-    say(f"grip: tool0 ({g['x']:.1f}, {g['y']:.1f}), lips touch at z {g['z_contact']:.1f} (block top {top_z:.1f} + lip "
-        f"{a.lip_length:g}), pressed z {g['z_pressed']:.1f}, wrist turned {final['yaw_deg']:+.1f} deg")
+    say(f"grip: tool0 ({g['x']:.1f}, {g['y']:.1f}), lips touch at z {g['z_contact']:.1f} (block top read {top_z:.1f}, "
+        f"{a.depth_bias:+g} depth correction, + lip {a.lip_length:g}), pressed z {g['z_pressed']:.1f}, "
+        f"wrist turned {final['yaw_deg']:+.1f} deg")
     say(f"cups ({a.cup_spacing:g} mm apart, {a.cup_diameter:g} mm lips) stay on the block if the grip is off centre by at most "
         f"{along:.1f} mm along / {across:.1f} mm across")
     if along < 5:
