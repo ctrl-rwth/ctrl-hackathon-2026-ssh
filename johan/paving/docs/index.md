@@ -14,6 +14,7 @@ covers the foundation: **sending a target from a laptop and having the arm move 
 measurably.** All code is in this repository: [paving/](https://github.com/wookkim1031/paving-the-way/tree/main/paving),
 [rapid/](https://github.com/wookkim1031/paving-the-way/tree/main/rapid),
 [scripts/](https://github.com/wookkim1031/paving-the-way/tree/main/scripts).
+In the hackathon team repo (`ctrl-team-ssh`) the same code lives under `johan/paving/`.
 
 ---
 
@@ -64,11 +65,12 @@ The PC never drives the motors itself. It can only ask, and the robot program de
 | Part | Details |
 |---|---|
 | Robot | ABB GoFa CRB 15000-10/1.52 (10 kg payload, 1.52 m reach), torque sensors in every joint |
-| Controller | OmniCore C30, RobotWare 7.21.6, options incl. Force Control |
-| Mobile base | Clearpath Husky A200 (not used yet) |
-| Gripper | Vacuum gripper (not connected yet) |
+| Controller | OmniCore C30, RobotWare 7.21.6, options incl. Force Control and EGM (EGM not configured) |
+| Mobile base | Clearpath Husky A200 (not driven yet: while it stands still, positions in the robot base frame stay valid) |
+| Gripper | Vacuum gripper: Heschen 4V210-08 valve, two Festo VN-14 ejectors, bellows cups. Valve on output `ABB_Scalable_IO_0_DO1`, **inverted** (0 = suction on) |
+| Cameras | ifm O3R222 on the wrist via the OVP810 box (`192.168.0.69`); RealSense D435i as an overview camera |
 | PC | Windows 11 laptop with RobotStudio 2026.3.1 and WSL Ubuntu 22.04 (Python, ROS 2 Humble) |
-| Network | USB Ethernet adapter to the controller's **MGMT** port |
+| Network | Two USB Ethernet adapters: one to the controller's **MGMT** port, one to the camera box ([details](#1-network)) |
 
 ---
 
@@ -81,6 +83,17 @@ The OmniCore C30 has three Ethernet ports at the bottom right:
 | WAN | Factory / office network, fixed IP set by the owner |
 | LAN | The robot's internal network. A laptop gets **no address** here |
 | **MGMT** | **Service port for a PC.** Hands out `192.168.125.x` by DHCP; the controller is `192.168.125.1` |
+
+**Our setup now** (once the camera box was added):
+
+| Adapter | Goes to | Laptop address |
+|---|---|---|
+| "Ethernet 8" (silver USB-C hub) | robot controller, MGMT port | fixed `192.168.125.200` (controller `192.168.125.1`) |
+| "Ethernet 4" (black ASIX dongle) | ifm OVP810 camera box, its ETH0 port | fixed `192.168.0.100` (box `192.168.0.69`) |
+
+WSL runs in **mirrored networking** (`%UserProfile%\.wslconfig`), so Linux sees both adapters; the camera data
+stream needs it. Our RWS client binds the robot-subnet source address itself. One adapter for both did not
+work: the robot and the camera box each need their own.
 
 **Gotcha:** the first attempt was in **LAN**: link lights on, but the laptop only got a `169.254.x.x` address.
 **Gotcha:** the USB Ethernet adapter once hung (link up, but no answer, ARP "incomplete"). Unplugging and
@@ -97,7 +110,8 @@ What we found:
 * System modules **FORCECONTROL, FCASSEMBLY, FCMACHINING**: the **Force Control** option is installed,
   useful later for pressing stones into the sand with a set force.
 * The I/O signals are the 16 inputs and 16 outputs of the *ABB Scalable I/O* module (DSQC1030) plus system and
-  safety signals. The vacuum gripper is not connected yet.
+  safety signals. The vacuum valve was later wired to `ABB_Scalable_IO_0_DO1`. It works **inverted**: DO1 = 0 is
+  suction on (seen when the gripper sucked while going down and let go at the stone).
 * **I/O access levels:** signals on the `Default` level are **read only for remote clients** in both modes.
   So the PC cannot switch outputs directly; our RAPID program does it. That is also the safer design.
 
@@ -140,7 +154,8 @@ is a small loop:
 ```text
 WaitUntil cmd_id <> done_id
 cmd_type 1/2: MoveJ / MoveL to cmd_target, if inside the workspace box, speed capped at 250 mm/s
-cmd_type 3/4: vacuum on / off (signal name set in vacuum_signal, empty until the gripper is connected)
+cmd_type 3/4: set / clear the output in vacuum_signal (ABB_Scalable_IO_0_DO1); Python's vacuum(True) sends 4,
+              because the valve is inverted
 done_id := cmd_id, status := 0 ok / -1 refused / -2 error
 ```
 
@@ -196,15 +211,21 @@ python3 -s scripts/robot_setup.py leave     # stop, unload our module, PP back t
 * LAN ≠ MGMT: only MGMT gives the laptop an address.
 * A hanging USB network adapter looks like a dead controller. Replug it first.
 * In manual mode the FlexPendant holds the edit rights; the API gets 403 until it grants them.
+* FlexPendant apps (Jog and others) grab the edit rights **even in AUTO**: close them, or the API gets 403.
+* After hand-jogging, set the program pointer back to `PavingMain` **before** Play, or the robot "regains"
+  toward its old position (it swung sideways once until Stop).
+* After every module reload, PavingServer's workspace box is back at the file's defaults: set it again with `set_limits`.
+* The vacuum output is inverted: DO1 = 0 is suction on. Never switch suction off in the air.
 * Don't name your RAPID entry `main` when another program is loaded in the task.
 * Remote clients can't switch `Default`-level I/O; switch it from RAPID.
 * `python3 -s` avoids a broken `~/.local` NumPy in WSL.
 
 ## Next
 
-* Depth camera on the wrist, hand-eye calibration, detect stones.
-* Vacuum gripper: get the output name from the CTRL team, set `vacuum_signal`.
-* Place by contact (Force Control or a slow descent), measure joints, re-place if needed.
+* ~~Vacuum gripper: get the output name from the CTRL team.~~ Done: `ABB_Scalable_IO_0_DO1`, inverted. Picking works.
+* Place by contact (Force Control or a slow descent), measure joints, re-place if needed. *Not solved yet.*
+* Measure the gripper's tool data (cup offset, mass) and the stone weight for `GripLoad`.
+* Wrist camera: fix the mount first (it turns with joint 6), then hand-eye calibration.
 
 ## Prior work
 
