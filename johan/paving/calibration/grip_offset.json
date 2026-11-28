@@ -36,5 +36,16 @@
   "Far scan from grab_start (about 1 m): stone positions fine, heights unreliable (read -103 where the close scan read -164).",
   "Close scan (camera about 0.45 m above the stone): top height spread +-2 mm, neighbours agree within 5 mm.",
   "Flange-to-surface distance at first touch came out as 76 mm on the bed and about 55 mm on the stack: the depth heights are not consistent enough to set the grip height alone; use a touched height on the same layer."
- ]
+ ],
+ "CORRECTION_28_nov_evening": {
+  "status": "The numbers above are NOT gripper constants. Treat them as a record of one hand-placed stone.",
+  "points": [
+   "y_up = -75.4 and 'cup face 76 mm below the flange axis' are wrong: 76 was never touched, it came from a depth reading plus an assumption. From the photo of the held stone the cup face is about 35-48 mm below the flange axis. So the first stone was released about 25-35 mm above the sand and fell. Teach the release height by touch.",
+   "The along-stone +10 mm records where the cups were put by hand, plus any shift in that drop. If the cup row is centred on the flange axis, the camera-found grab had the cups about 10-12 mm from the stone centre toward base -y. Measure with a ruler from each short end of a held stone to the outer cup rim.",
+   "On the camera-found grab the camera lens was over a same-height neighbour stone and very likely touched it (the photo at pressed height is black). The cups may not have seated, and the hand-eye calibration should be re-checked with one scan of a known stone. Only pick stones with nothing at the same height under the camera (stone centre + 95 mm in base x), or pick from the +x front of a layer.",
+   "Stone localization itself re-checked on both scans: about +-1.5 mm across the stone, +-3 mm along it; no sign or frame error in the chain.",
+   "Never take a height from the far scan (bright top faces read 50-100 mm too high). Use a touched height per layer and the 78 mm layer pitch."
+  ],
+  "source": "review of the saved scans and scripts by a research agent, 28 Nov; lens contact and the drop are inferred from photos, not measured"
+ }
 }
