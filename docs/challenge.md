@@ -9,16 +9,16 @@ Schlun Bau's challenge is to lay a small paved area with a robot using a digital
 | Item | What we know |
 |---|---|
 | Mobile base | Clearpath Husky A200. Manual repositioning is allowed. Keep the base stationary for the first pick-and-place. |
-| Arm | The team is using the **ABB GoFa CRB 15000** mounted on the Husky. Confirm the exact GoFa variant, controller model and RobotWare version. [ABB control details](#abb-gofa-control-and-simulation) |
-| End effector | Vacuum pickup is the working plan. Confirm the installed tool, its payload on the GoFa, and the pickup, release and feedback signals. |
+| Arm | ABB GoFa **CRB 15000-10/1.52** on the Husky, with an **OmniCore C30** running **RobotWare 7.21.6**. [ABB control details](#abb-gofa-control-and-simulation) |
+| End effector | The vacuum tool picked up two real pavers in Johan's tests. Tool load data and repeatable placement on the bed still need verification. [Test record](../johan/paving/calibration/grasp.json) |
 | Cameras | Three cameras for the project. The team is bringing **`K381790-110`** and will have one **ifm `O3R222`** and one **ifm `O3R225`** from the organizers. |
-| Pavers and lab access | Pavers weigh up to 6 kg and have been measured in the lab. The Friday briefing calls for gloves when handling pavers and supervised robot sessions. Up to three teams of 3–5 people share robot time. Our first slot has yet to be confirmed. |
+| Pavers and lab access | Pavers weigh up to 6 kg and have been measured in the lab. The Friday briefing calls for gloves when handling pavers and supervised robot sessions. Up to three teams of 3–5 people share robot time. |
 
 The setup reflects the team's working decisions, the on-site organizer discussion and the [Friday kickoff slides](links.md#official-kickoff).
 
 ### Camera setup
 
-The **O3R222** is the first choice for GoFa wrist close-ups and depth-based pickup from the uneven stack. The **O3R225** is the wider-view option if the intended capture pose needs more coverage. The **K381790-110** is an option for a fixed-height test once its image feed is verified. Its depth capability, acquisition interface, and mounting pattern are still open. Camera placement will be finalized after checking the live views. [Wrist mount notes](ai/2026-11-27-gofa-wrist-camera.md)
+The **O3R222** is the first choice for GoFa wrist close-ups and depth-based pickup from the uneven stack. The **O3R225** is the wider-view option if the intended capture pose needs more coverage. The **K381790-110** is an option for a fixed-height test once its image feed is verified. Its depth capability, acquisition interface, and mounting pattern are still open. An O3R222 was tested on the wrist. The head moved during wrist rotation, so the camera-to-robot calibration needs to be repeated after the mount is secured. [Calibration evidence](../johan/paving/docs/img/handeye_camera_follows_joint6.png)
 
 The ifm heads use an **OVP810** vision processing unit, its power supply, and an **E3R100** dual cable per connected head for RGB and depth. [ifm hardware list](https://ifm3d.com/latest/Technology/Hardware/hardware_specifications.html)
 
@@ -35,23 +35,15 @@ The recorded interior paving surface is made from **12 rectangular pavers and 1 
 
 ### Planner and robot interface
 
-The Python planner reads the laying plan and computes pickup and placement poses. Give it one arm interface that accepts those poses and returns completion or a fault. Start with a mock arm. For the actual GoFa, use the lab-approved interface to pass targets to a RAPID routine. RWS is the proposed connection from the Mac. [ABB controller documentation](links.md#abb-gofa-programming-and-api)
+The planner should turn the digital laying plan into pickup and placement poses. The proven arm connection uses Python over Robot Web Services (RWS 2.0). Johan's RAPID module runs on the ABB controller and reports whether the commanded operation completed or failed. [Command flow](../johan/paving/docs/index.md#how-a-command-flows)
 
 When vision is added, use the camera to locate the paving-area reference and convert plan coordinates into the arm's coordinate system. Re-establish that reference after each reposition. Use the ifm SDK for O3R capture on a supported host and verify the acquisition interface before using the team's own camera. [ifm SDK platform requirements](https://api.ifm3d.com/html/content/README.html#supported-operating-systems)
 
 ## First build
 
-The [first milestone plan](../src/README.md#first-milestone) covers the proposed code layout, setup and checks for a one-paver test.
+The first milestone is a repeatable pickup, placement and release on the real bed with the Husky parked. Real block pickup is demonstrated. One slide-in placement jammed and needed manual correction. The straight-down placement and depth check still need hardware verification. [Physical test record](../johan/paving/calibration/grasp.json)
 
-1. Make a small, editable laying plan using the measured paver dimensions. Run one fixed pickup and placement request against the mock arm. Static site photos can support offline planner and vision work in parallel.
-2. The first hardware milestone is to reliably pick up, place and release one real paver with the arm base stationary and both poses taught or measured. Use a supervised slot and the selected arm's approved controls. Keep live vision out of this first hardware test.
-3. Send a second target through the same interface, then add camera-derived positions. Retest after manual repositioning if the chosen arm is on the Husky.
-
-### Before the first hardware run
-
-- **Arm control and tooling.** Get the controller details, network access and sample RAPID program in the [Mac connection checklist](#mac-connection-checklist). Verify the combined tool and paver load and test the vacuum I/O with an actual paver.
-- **Test area and camera.** Confirm pallet and bedding geometry, the plan origin or format if supplied, the exact arrangement of the measured pavers and joint spacing, and the mounting points and calibration setup for the selected camera.
-- **Demo scope and access.** Confirm the minimum area or stone count, expected obstacle scenario and numeric acceptance tolerances. Arrange a supervised slot for testing and filming.
+Verify a cycle with taught poses and record it during a supervised lab slot. Then test a second target before using camera-derived poses. Confirm the combined tool and paver load, camera mounting and calibration, and the minimum area or stone count expected by the organizers. [Integration plan](../src/README.md#first-milestone)
 
 ## Challenge requirements
 
@@ -82,13 +74,13 @@ Each criterion is scored from 1 to 5. The challenge brief also offers a follow-u
 
 ## Development and simulation
 
-Use the mock arm to exercise the Python planner locally. Use RobotStudio on Windows to test RAPID against an ABB Virtual Controller and the SMAROBIX Gazebo kit to test the Husky–GoFa workflow. [ABB simulation details](#abb-gofa-control-and-simulation)
+Use Johan's Python simulator to exercise the paving sequence on the Mac. Use RobotStudio on Windows to test RAPID on an ABB Virtual Controller. The organizers' separate SMAROBIX Gazebo kit models the Husky and GoFa together. [Team simulation guide](../johan/paving/docs/2026-11-28-offline-sim.md) · [Starter kit](#huskygofa-starter-simulation)
 
 ## Research takeaways
 
 - **Use local references for precision.** Both reports recommend placing with the base stopped and correcting relative to already-laid stones. For the first stone, use a fixed reference. An arm-mounted camera is a research proposal worth evaluating once mounting and calibration are feasible. [Research synthesis](deep-research1.md) · [ERC research report](deep-research2.md)
 - **Measure the result.** Check joint width and height step, and validate camera measurements against calipers or feeler gauges. The ERC report cites secondary DIN 18318 summaries reporting **4 ±2 mm** joints for unbound concrete pavers up to 100 mm thick and a **≤2 mm** height step for the applicable finish. Use these as research benchmarks while the organizers' acceptance tolerances remain open. [ERC paving and QA findings](deep-research2.md#2-paving-basics-for-software-people)
-- **Keep driver candidates and dataset tooling as research leads.** The team still needs the lab-supported physical control method. ROS bags and LeRobot are a proposed recording workflow for ROS-based components. [ERC research report](deep-research2.md)
+- **Keep driver candidates and dataset tooling as research leads.** The current arm workflow uses RWS. ROS bags and LeRobot are proposed options for recording ROS-based components. [ERC research report](deep-research2.md)
 
 ## Extra hardware available on request
 
@@ -136,15 +128,14 @@ The Construction Robotics Hackathon handout lists these ifm sensors and accessor
 
 Vinh confirmed the **ABB GoFa CRB 15000 mounted on the Clearpath Husky A200** in the event chat on 15 November. On 18 November, Vinh confirmed that the organizers would provide a simulation and starter repository. The kickoff repository links to the SMAROBIX kit. [Official kickoff sources](links.md#official-kickoff)
 
-- **Physical control.** The lab reported that its GoFa has no ROS 2 interface. ABB's Robot Web Services (RWS) is a possible HTTPS connection from Python, subject to the lab's RobotWare version and access. Keep the planner's pickup and placement interface and connect it to a RAPID routine on the controller if the lab supports that approach.
-- **Programming and simulation.** RobotStudio Desktop on Windows runs RAPID on an ABB Virtual Controller. RobotStudio 2026.4 also documents a local MCP bridge for station and simulation tasks. [ABB manuals, API and tutorials](links.md#abb-gofa-programming-and-api)
+- **Physical arm.** Johan's Windows laptop reached the OmniCore controller over Ethernet and ran the Python client in WSL. The controller runs `PavingServer.mod`. RobotStudio was used during setup and can be closed during Python runs. [Controller setup and command flow](../johan/paving/docs/index.md)
+- **Offline simulation.** The Python simulator exercises the paving sequence. ABB's Virtual Controller runs the RAPID module with RobotWare inside the RobotStudio setup on Windows. [Simulation options](../johan/paving/docs/2026-11-28-offline-sim.md)
 
 ### Mac connection checklist
 
-1. **Controller and network.** Get the exact GoFa variant, controller model and RobotWare version. Ask whether the organizers allow RWS from the Mac and get the controller URL and the approved Ethernet or network setup.
-2. **Account and permissions.** Ask for a lab-issued account and how to trust the controller's HTTPS certificate. Verify permission to read status, write target and request variables, and how the routine is started. Ask whether a supervisor starts RAPID from the FlexPendant or we can trigger it from the Mac.
-3. **RAPID example and tool signals.** Get a working one-paver RAPID program or RobotStudio station, the task and data names for supplying poses and receiving completion or faults, and the tool center point and workobject. Confirm vacuum on, release and pickup feedback signals.
-4. **First verification.** Read the controller's RAPID execution state from the Mac. Then use a supervised slot to run a fixed one-paver test with taught poses. If the lab provides a different interface, use its supported workstation or connection method. [ABB RWS documentation](links.md#abb-gofa-programming-and-api)
+1. Confirm the approved Ethernet connection and controller account with the lab or on-site operator. Store the login locally in the project's ignored `.env` file.
+2. Run `scripts/status.py` from `johan/paving/` to check whether the Mac can read the controller state and whether the RAPID task is running. This direct Mac connection still needs verification.
+3. During a supervised hardware slot, have the on-site operator confirm the loaded module and approve and start any physical motion test. [Controller setup](../johan/paving/README.md)
 
 ### Husky–GoFa starter simulation
 

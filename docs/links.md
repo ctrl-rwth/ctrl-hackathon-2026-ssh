@@ -31,7 +31,7 @@ The kickoff starter kit models the ABB GoFa on the Husky in Gazebo with ROS 2 Hu
 
 ## ABB GoFa programming and API
 
-ABB GoFa is the current arm. These links cover RobotStudio, RAPID and the proposed RWS connection from the Mac. [Mac connection checklist](challenge.md#mac-connection-checklist)
+The current GoFa uses RWS 2.0 and a RAPID module on the controller. Johan verified the connection from Windows/WSL. Use these references for the ABB API and RobotStudio. [Team connection notes](../johan/paving/docs/index.md) · [Mac connection checklist](challenge.md#mac-connection-checklist)
 
 - ABB's desktop environment for RAPID programming and virtual-controller testing. [RobotStudio Desktop](https://www.abb.com/global/en/areas/robotics/products/software/robotstudio-suite/robotstudio-desktop) · [RobotStudio product and downloads](https://one.robotics.abb.com/en/software/p/RobotStudio) · [Get started in 30 minutes](https://www.abb.com/global/en/areas/robotics/products/software/robotstudio-suite/robotstudio-tutorials)
 - ABB's controller API. Select the lab's RobotWare version. [Robot Web Services version selector](https://robotwebservices.robotics.abb.com/) · [RWS getting started](https://robotwebservices.robotics.abb.com/introduction?parent=Getting+started) · [RWS 2.0 RAPID API](https://developercenter.robotstudio.com/api/RWS/?urls.primaryName=RAPID+Service)
