@@ -16,10 +16,10 @@ python3 scripts/paving.py row row_pick row_place --dry-run
 
 The row dry run uses locally taught poses in `data/site/positions.json`. The plan command also needs a plan JSON and the bed-to-robot calibration. [Site data and run outputs](data/README.md)
 
-For real status or a supervised test, use the computer connected to ABB MGMT over Ethernet. Set the controller address and authorized login in the ignored root `.env` using [.env.example](.env.example), or point `ROBOT_ENV_FILE` at an existing local configuration. On the shared Mac, the existing login is at `johan/paving/.env`.
+For real status or a supervised test, use the computer connected to ABB MGMT over Ethernet. Set the controller address and authorized login in the ignored `scripts/.env` using [the example config](scripts/.env.example), or point `ROBOT_ENV_FILE` at a separate local configuration. The shared Mac already has its login at `scripts/.env`.
 
 ```sh
-ROBOT_ENV_FILE=johan/paving/.env python3 scripts/paving.py status
+python3 scripts/paving.py status
 ```
 
 Python sends requests over ABB Robot Web Services. The physical controller runs [PavingServer.mod](src/rapid/PavingServer.mod) and reports the result. [Program layout and robot setup](src/README.md)

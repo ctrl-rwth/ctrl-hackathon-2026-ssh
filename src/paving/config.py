@@ -1,4 +1,4 @@
-"""Settings from the .env file next to the project (robot address, login, vacuum signal)."""
+"""Local controller login and paving data paths."""
 import os
 from pathlib import Path
 
@@ -8,7 +8,10 @@ RUNS = Path(os.environ.get("PAVING_RUN_DIR", DATA / "runs"))
 POSITIONS = Path(os.environ.get("PAVING_POSITIONS", DATA / "site" / "positions.json"))
 PLAN = Path(os.environ.get("PAVING_PLAN", DATA / "site" / "paving_plan.json"))
 BED = Path(os.environ.get("PAVING_BED_CONFIG", DATA / "site" / "bed_in_base.json"))
-ENV_FILE = Path(os.environ.get("ROBOT_ENV_FILE", REPO / ".env"))
+DEFAULT_ENV_FILE = REPO / "scripts" / ".env"
+if not DEFAULT_ENV_FILE.is_file() and (REPO / ".env").is_file():
+    DEFAULT_ENV_FILE = REPO / ".env"
+ENV_FILE = Path(os.environ.get("ROBOT_ENV_FILE", DEFAULT_ENV_FILE))
 
 
 def load_env(path: Path = ENV_FILE) -> dict:

@@ -65,7 +65,7 @@ the simulated GoFa (`sim.py`, `ROBOT_SIM=1`), or a simple fake (`fake.py`, `--fa
 ## Setup (laptop, WSL Ubuntu 22.04)
 
 1. Cable from the laptop to the controller's **MGMT** port. The controller answers at `192.168.125.1`.
-2. `./set_login.sh` once: asks for the controller login and stores it in `.env` (never committed).
+2. Use the authorized controller login in the repo’s ignored `scripts/.env`. The `./set_login.sh` helper prompts for it.
 3. Run Python with `python3 -s` so the apt packages (NumPy 1.x, OpenCV) are used, not `~/.local`.
 4. Camera scripts need the project's `.venv` (ifm3dpy, pyrealsense2, OpenCV): `.venv/bin/python scripts/...`.
 

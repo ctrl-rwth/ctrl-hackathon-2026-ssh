@@ -157,8 +157,8 @@ the Python process. Use Remote Desktop if you need the RobotStudio window.
    The helper below uses the default WSL distribution.
 2. **Code and credentials.** Use a full Git clone in WSL and sync the selected commit. Run the shared
    entry point from the repository root. The helper also accepts earlier standalone copies with
-   `scripts/status.py` and `scripts/sim_demo.py`. Keep the virtual controller login in the chosen
-   checkout’s local `.env`. Use [PavingServer.mod](../src/rapid/PavingServer.mod) in the virtual station.
+   `scripts/status.py` and `scripts/sim_demo.py`. Use `scripts/.env` in a full checkout and the project’s
+   `.env` in an older standalone copy. Use [PavingServer.mod](../src/rapid/PavingServer.mod) in the virtual station.
 3. **Start the GoFa station.** Open RobotStudio in the Windows desktop, start the GoFa Virtual Controller,
    and identify its HTTPS Robot Web Services port. Follow the
    [virtual controller setup](../johan/paving/docs/2026-11-28-offline-sim.md#level-3-robotstudio-virtual-controller).
@@ -171,6 +171,5 @@ the Python process. Use Remote Desktop if you need the RobotStudio window.
    infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh 4443 demo
    ```
 
-The helper sets the target to `127.0.0.1` with the supplied port, overriding any controller address in the
-project's `.env`. For the physical GoFa, use the approved Ethernet connection and the project's read-only
+The helper sets the target to `127.0.0.1` with the supplied port, overriding the configured controller address. For the physical GoFa, use the approved Ethernet connection and the project's read-only
 status check from the connected computer. [Physical controller setup](../johan/paving/README.md#setup-laptop-wsl-ubuntu-2204)
