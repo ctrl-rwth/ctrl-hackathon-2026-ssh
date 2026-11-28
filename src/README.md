@@ -1,6 +1,6 @@
 # Shared code integration plan
 
-The runnable hackathon project is in [`johan/paving/`](../johan/paving/README.md). Its Python client, controller-side RAPID module, simulator and tests stay there for the event. This directory documents the plan for integrating the team's code.
+[`rapid/PavingServer.mod`](rapid/PavingServer.mod) is the ABB RAPID module that runs on the GoFa controller. It was copied from Johan's committed module. The current [hackathon project](../johan/paving/README.md) still runs from `johan/paving/`, and its installer still loads the copy at `johan/paving/rapid/PavingServer.mod`. Keep the copies in step until the installer is migrated.
 
 ## First milestone
 
