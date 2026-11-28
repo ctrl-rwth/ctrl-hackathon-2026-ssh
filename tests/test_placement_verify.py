@@ -1,4 +1,4 @@
-"""Offline tests for Run 2's paired placement inspection."""
+"""Offline tests for paired placement inspection and supervised retries."""
 
 import json
 from types import SimpleNamespace
@@ -9,13 +9,14 @@ import pytest
 
 from src.paving import placement_verify, plan2, run2, stack
 from src.paving.robot import Pose
+from src.paving.run import LAST_REAL_BOX
 
 
 STONE = dict(x_mm=100, y_mm=100, length_mm=195, width_mm=95, angle_deg=0, height_mm=78, laying_order=7)
 FRAME = plan2.BedFrame(np.zeros(3), np.eye(3), 0)
 
 
-def scan(stone, *, offset=(0, 0), yaw=0, present=True, occluded=False, camera_shift=0, name='observation'):
+def scan(stone, *, offset=(0, 0), yaw=0, height=0, present=True, occluded=False, camera_shift=0, name='observation'):
     k = np.array([[620., 0, 400], [0, 620., 300], [0, 0, 1]])
     d = np.zeros(4)
     rotation = np.diag([1., -1., -1.])
@@ -32,8 +33,17 @@ def scan(stone, *, offset=(0, 0), yaw=0, present=True, occluded=False, camera_sh
         if occluded:
             inside &= np.abs(local[..., 0]) > 28
         gray[inside] += 80
-    xx, yy = np.meshgrid(np.arange(0, 201, 3), np.arange(0, 201, 3))
-    points = np.column_stack((xx.ravel(), yy.ravel(), np.full(xx.size, 0 if present else -78.)))
+    ray = np.stack(np.meshgrid(np.arange(-185., 186., 2.5), np.arange(-185., 186., 2.5)), -1).reshape(-1, 2)
+    ground = camera[:2] + ray * (478 / 400)
+    top = camera[:2] + ray * ((400 - height) / 400)
+    points = np.column_stack((ground, np.full(len(ray), -78.)))
+    if present:
+        local = (top - [stone['x_mm'], stone['y_mm']] - offset) @ [[c, -s], [s, c]]
+        hit = np.all(np.abs(local) < np.array([stone['length_mm'], stone['width_mm']]) / 2, axis=1)
+        points[hit] = np.column_stack((top[hit], np.full(hit.sum(), height)))
+        if occluded:
+            points = points[~(hit & (np.abs(local[:, 0]) < 35))]
+
     return stack.Scan(cv2.cvtColor(np.uint8(gray), cv2.COLOR_GRAY2BGR), points, rotation, camera,
                       k, d, camera, (0., 1., 0., 0.), np.zeros(3), name)
 
@@ -60,6 +70,111 @@ def test_compare_rectifies_matched_views(angle, change, expected):
         assert result['offset_yaw_deg'] == pytest.approx(change.get('yaw', 0), abs=.5)
 
 
+@pytest.mark.parametrize(('change', 'status'), [
+    ({}, 'verified'),
+    ({'offset': (9, -5), 'yaw': 6, 'height': 8}, 'out of tolerance'),
+    ({'height': 8}, 'out of tolerance'),
+    ({'occluded': True}, 'inconclusive'),
+    ({'present': False}, 'inconclusive'),
+    ({'camera_shift': 10}, 'inconclusive'),
+])
+def test_depth_inspection_ignores_rgb_and_requires_a_complete_top(change, status):
+    before = scan(STONE, present=False)
+    after = scan(STONE, **change)
+    before.img = after.img = None
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(after, 2, 1, 5)
+    assert result['status'] == status
+    if status != 'inconclusive':
+        assert result['offset_xy_mm'] == pytest.approx(change.get('offset', (0, 0)), abs=1.5)
+        assert result['offset_yaw_deg'] == pytest.approx(change.get('yaw', 0), abs=.5)
+        assert result['offset_height_mm'] == pytest.approx(change.get('height', 0))
+
+
+def test_inspection_rejects_mixed_handeye_calibrations():
+    before = scan(STONE, present=False)
+    after = scan(STONE)
+    after.tbc = after.tbc + [2., 0., 0.]
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(after, 2, 1, 5)
+    assert result['status'] == 'inconclusive'
+    assert 'different wrist calibrations' in result['reason']
+
+
+def test_auto_inspection_pose_places_the_optical_center_over_the_slot():
+    angle = np.deg2rad(3)
+    axes = cv2.Rodrigues(np.array([angle, 0., 0.]))[0]
+    frame = plan2.BedFrame(np.array([-220., 40., -160.]), axes, 0)
+    original = Pose(0, 0, 0, (.5, .5, .5, .5), (1, 2, 3, 0))
+    planner = plan2.Planner({}, (0, 0), original, stack.SITE, 3, LAST_REAL_BOX,
+                            frame=frame, target={'stone': 7, 'place': original}, slots=[(STONE, -80)])
+    mount = cv2.Rodrigues(np.array([0., -1.4, 0.]))[0]
+    offset = np.array([-.018, -.047, .125])
+    he = {'T_tool0_cam': {'R': mount, 't_m': offset}}
+    pose = run2.close_inspection_pose(planner, he, 400)
+    rotation = stack.quat_to_R(pose.q)
+    center = np.array([pose.x, pose.y, pose.z]) + rotation @ (offset * 1000)
+    focus = frame.to_base([100, 100, -2])
+    assert center == pytest.approx(focus + 400 * axes[:, 2])
+    assert (rotation @ mount)[:, 2] == pytest.approx(-axes[:, 2])
+    assert pose.conf == original.conf
+
+
+@pytest.mark.parametrize(('after_changes', 'motion_failure', 'expected_status', 'motions'), [
+    ([{'offset': (8, 0)}, {'offset': (-7, 0)}, {}], None, 'depth inspection; verified', 3),
+    ([{'offset': (8, 0)}] * 4, None, 'correction limit reached', 4),
+    ([{'offset': (8, 0)}], 'not held', 'motion incomplete', 2),
+    ([{'offset': (8, 0), 'blocked': True}], None, 'correction withheld', 1),
+])
+def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatch, after_changes,
+                                                          motion_failure, expected_status, motions):
+    before = scan(STONE, present=False)
+    before.cam_in_tool = np.array([0., 0., 125.])
+    ref_pose = Pose(0, 0, 300, (.5, .5, .5, .5))
+    yaw = -90
+    place = Pose(*stack.tool_xy([100, 100], yaw, stack.SITE), 62, stack.turn_z(ref_pose.q, yaw))
+    initial = {'stone': 7, 'pick': Pose(-350, 100, -100), 'place': place,
+               'column': 0, 'layer': 0, 'carry_z': 250}
+    planner = plan2.Planner({}, (0, 0), ref_pose, stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target=initial, slots=[(STONE, -78)])
+    reference = planner.placement_reference(before)
+    queue = iter(after_changes)
+    issued = []
+
+    def capture(*args):
+        change = dict(next(queue))
+        blocked = change.pop('blocked', False)
+        after = scan(STONE, **change)
+        after.cam_in_tool = before.cam_in_tool
+        if blocked:
+            after.B = np.vstack([after.B, [108, -15, 10]])
+        return after
+
+    def move(robot, targets, held_check, confirm, log_path, raise_after):
+        assert held_check is run2.run.held_ask
+        assert not raise_after
+        assert confirm('path free? [y/N] ')
+        issued.extend(targets)
+        if motion_failure and len(issued) == 2:
+            return {'result': motion_failure}
+        return {'result': 'done'}
+
+    monkeypatch.setattr(run2, 'stable_capture', capture)
+    monkeypatch.setattr(run2, 'reviewed_move', lambda *args: None)
+    monkeypatch.setattr(run2, 'ask', lambda _: True)
+    monkeypatch.setattr(run2.run, 'run', move)
+    robot = SimpleNamespace(state=lambda: SimpleNamespace(ready_to_move=True))
+    report = {'views': []}
+    code = run2.execute_placement(robot, planner, reference, ref_pose, {}, (2, 1, 5), tmp_path, report, lambda: None)
+    assert code == (0 if expected_status.endswith('verified') else 2)
+    assert report['result'] == expected_status
+    assert len(issued) == motions == len(report['placement_attempts'])
+    assert issued[0]['pick'] == initial['pick']
+    for attempt, target in enumerate(issued[1:]):
+        expected_x = 100 + after_changes[attempt]['offset'][0]
+        assert target['pick'].x == pytest.approx(expected_x, abs=1.5)
+        assert target['pick'].z == pytest.approx(45)
+        assert target['place'] == place
+
+
 def test_run2_replays_same_view_without_robot(tmp_path, monkeypatch):
     positions = tmp_path / 'positions.json'
     positions.write_text('{"row_pick":{"x":0,"y":0,"z":0,"q":[1,0,0,0],"conf":[0,0,0,0]}}')
@@ -79,23 +194,22 @@ def test_run2_replays_same_view_without_robot(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run2, 'discover', discover)
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: {})
-    monkeypatch.setattr(run2, 'inspection', lambda planner, scan: {'status': 'visible joints measured; compare with gauge'})
     assert run2.main(['--view', 'bed=before.npz', '--marker-xy', '0', '0', '--joint-mm', '3',
                       '--positions', str(positions), '--handeye', str(calibration), '--output', str(tmp_path),
                       '--before-inspection-scan', 'before.npz', '--inspection-scan', 'after.npz']) == 2
     report_path = next(tmp_path.glob('replay-*/report.json'))
     report = json.loads(report_path.read_text())
     assert report['inspection_reference']['scan'] == 'before.npz'
-    outline = report['inspection']['outline_verification']
-    assert outline['status'] == 'out of tolerance'
-    assert (report_path.parent / outline['comparison_image']).is_file()
+    assert report['inspection']['status'] == 'out of tolerance'
+    assert report['inspection']['offset_xy_mm'] == pytest.approx([6, 0], abs=1.5)
 
 
 def test_run2_selects_empty_wrist_reference():
     before = scan(STONE, present=False)
     occupied = scan(STONE)
     pose = Pose(*before.tool, before.q)
-    planner = SimpleNamespace(target={'stone': 7}, frame=FRAME, slots=[(STONE, -78)])
+    planner = plan2.Planner({}, (0, 0), pose, stack.SITE, 3, {}, frame=FRAME,
+                            target={'stone': 7}, slots=[(STONE, -78)])
     observations = [(('bed', 'bed_view'), before, pose), (('bed', 'wrong_view'), occupied, pose)]
     reference, repeat = run2.choose_inspection_reference(planner, observations, 'auto')
     assert reference.scan is before
@@ -103,41 +217,51 @@ def test_run2_selects_empty_wrist_reference():
     assert run2.choose_inspection_reference(planner, observations, 'wrong_view') is None
 
 
-def test_run2_reuses_live_bed_photo_and_returns_to_recorded_pose(tmp_path, monkeypatch):
+def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monkeypatch):
     positions = tmp_path / 'positions.json'
     positions.write_text('{"row_pick":{"x":0,"y":0,"z":0,"q":[1,0,0,0],"conf":[0,0,0,0]}}')
     calibration = tmp_path / 'calibration.json'
-    calibration.write_text('{}')
-    before = scan(STONE, present=False, name='00_bed')
+    he = {'T_tool0_cam': {'R': np.eye(3).tolist(), 't_m': [0, 0, 0]}}
+    calibration.write_text(json.dumps(he))
+    before = scan(STONE, present=False, name='01_before_place')
     after = scan(STONE, camera_shift=1, name='01_inspect')
     observed_pose = Pose(*before.tool, before.q, (1, 2, 3, 0))
     events = []
 
     def acquire(view, *_args):
         assert view == ('bed', 'bed_view')
-        events.append('discovery photo')
+        events.append('discovery depth')
         return before
 
     def discover(planner, views, acquire, directory, limit, report, save, **kwargs):
         acquire(views[0], 0)
         planner.frame = FRAME
         planner.slots = [(STONE, -78)]
-        planner.target = {'stone': 7}
-        report['target'] = planner.target
+        place_pose = Pose(100, 100, 62, observed_pose.q, observed_pose.conf)
+        planner.target = {'stone': 7, 'pick': Pose(10, 20, 30), 'place': place_pose}
+        report['target'] = {'stone': 7}
         report['views'].append({'view': list(views[0])})
 
     def place(*_args, **_kwargs):
         report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
-        assert report['inspection_reference']['scan'] == '00_bed.npz'
+        assert report['inspection_reference']['scan'] == '01_before_place.npz'
+        assert report['inspection_reference']['camera_standoff_mm'] == pytest.approx(400)
+        assert report['handeye']['file'] == str(calibration)
         events.append('placement')
         return {'result': 'done'}
 
     def return_to_view(robot, pose, box, purpose):
-        assert pose == observed_pose
-        events.append('return to reference')
+        assert [pose.x, pose.y, pose.z] == pytest.approx(before.tool)
+        assert pose.q == pytest.approx(observed_pose.q)
+        assert pose.conf == observed_pose.conf
+        events.append(purpose)
 
-    def capture(*_args):
-        events.append('post-placement photo')
+    def capture(robot, settings, handeye, name, directory):
+        assert handeye == he
+        if name.endswith('_before_place'):
+            events.append('empty-slot depth')
+            return before
+        events.append('post-placement depth')
         return after
 
     robot = SimpleNamespace(pose=lambda: observed_pose, state=lambda: SimpleNamespace(ready_to_move=True),
@@ -151,10 +275,10 @@ def test_run2_reuses_live_bed_photo_and_returns_to_recorded_pose(tmp_path, monke
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: {})
     monkeypatch.setattr(run2.run, 'workspace_box', lambda robot: {'z': [-1000, 1000]})
     monkeypatch.setattr(run2.run, 'run', place)
-    monkeypatch.setattr(run2, 'inspection', lambda planner, scan: {'status': 'visible joints measured; compare with gauge'})
     assert run2.main(['--view', 'bed=bed_view', '--marker-xy', '0', '0', '--joint-mm', '3',
                       '--positions', str(positions), '--handeye', str(calibration), '--output', str(tmp_path),
                       '--live', '--execute', '--inspection-view', 'auto']) == 0
-    assert events == ['discovery photo', 'placement', 'return to reference', 'post-placement photo']
+    assert events == ['discovery depth', 'close empty-slot depth observation', 'empty-slot depth',
+                      'placement', 'return to depth inspection view', 'post-placement depth']
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
-    assert report['inspection']['outline_verification']['status'] == 'verified'
+    assert report['inspection']['status'] == 'verified'

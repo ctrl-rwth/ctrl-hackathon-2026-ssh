@@ -279,10 +279,12 @@ def _pose_dict(p: Pose) -> dict:
 
 
 def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, confirm=None, log_path: Path | None = None,
-        meta: dict | None = None, sleep=None, out=print, pick_provider=None, box: dict | None = None) -> dict:
+        meta: dict | None = None, sleep=None, out=print, pick_provider=None, box: dict | None = None,
+        *, raise_after: bool = True) -> dict:
     """Lays the stones of `plan`. confirm(text) -> bool is asked before every stone (None = do not ask).
     pick_provider(robot, t) -> Pose or None replaces the planned pick pose of each stone just before it is
     picked (the camera reading the stack: see stack.py); None stops the run. Its pose is checked against `box`.
+    With raise_after=False the final release ends at the normal retreat height.
     Returns the log (also written to log_path after every stone). log["result"]: "done", "not held",
     "stopped by operator", "robot error" or "interrupted"."""
     log = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "meta": meta or {}, "recipe": asdict(recipe),
@@ -332,7 +334,7 @@ def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, conf
                 rec["s"] = round(time.time() - t0, 1)
                 save()
             out(f"stone {t['stone']} placed in {rec['s']:.0f} s")
-        if plan:  # leave the row: straight up, empty
+        if plan and raise_after:  # leave the row: straight up, empty
             here = robot.pose()
             if here.z < plan[-1]["carry_z"] - 1.0:
                 robot.move(_at(here, plan[-1]["carry_z"]), speed=recipe.empty_up_speed, linear=True)

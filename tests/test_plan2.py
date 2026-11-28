@@ -12,6 +12,9 @@ from src.paving.robot import Pose
 from src.paving.run import LAST_REAL_BOX
 
 
+HANDEYE = str(stack.HANDEYE_CANDIDATES[-1])
+
+
 def scene():
     # Center a 100 mm marker under a downward-facing camera at z=400 mm.
     image = np.full((600, 800, 3), 255, np.uint8)
@@ -112,7 +115,8 @@ def test_planner_chooses_views_and_builds_one_target(tmp_path, monkeypatch):
     assert planner.target['stone'] == 2
     assert planner.target['pick'].z == pytest.approx(-100)
     assert planner.target['place'].z == pytest.approx(62, abs=5)
-    assert run2.inspection(planner, scan)['status'] == 'unexpected surface height'
+    reference = planner.placement_reference(scan)
+    assert reference.measure(scan, 2, 1, 5)['status'] == 'inconclusive'
 
 
 def test_replay_refuses_missing_bed_and_unsafe_grip(tmp_path, monkeypatch):
@@ -149,18 +153,6 @@ def test_discovery_retries_in_place_then_stops(tmp_path):
     assert report['result'] == 'insufficient evidence'
 
 
-def test_joint_profile_distinguishes_visible_gap_and_blank_image():
-    scan, _ = scene()
-    frame = plan2.BedFrame(np.zeros(3), np.eye(3), 0)
-    center = np.array([50, 50])
-    normal, tangent = np.eye(2)
-    scan.img[:] = 255
-    assert run2.joint_profile(scan, frame, center, normal, tangent, 0) is None
-    scan.img[:, 397:404] = 35
-    width = run2.joint_profile(scan, frame, center, normal, tangent, 0)
-    assert width == pytest.approx(7 / 1.5, abs=.6)
-
-
 def test_camera_only_trial_never_enters_motion_runner(tmp_path, monkeypatch):
     scan, layout = scene()
     monkeypatch.setattr(run2.plan, 'load_plan', lambda p: layout)
@@ -171,7 +163,7 @@ def test_camera_only_trial_never_enters_motion_runner(tmp_path, monkeypatch):
     monkeypatch.setattr(run2.run, 'run', lambda *args, **kwargs: pytest.fail('unexpected motion'))
     poses = tmp_path / 'poses.json'
     poses.write_text(json.dumps({'row_pick': {'x': 0, 'y': 0, 'z': 0, 'q': [.5]*4, 'conf': [0]*4}}))
-    code = run2.main(['--positions', str(poses), '--live', '--view', 'bed=current', '--marker-xy', '0', '0',
+    code = run2.main(['--positions', str(poses), '--handeye', HANDEYE, '--live', '--view', 'bed=current', '--marker-xy', '0', '0',
                       '--joint-mm', '3', '--output', str(tmp_path), '--max-views', '1'])
     assert code == 2
 
@@ -216,13 +208,13 @@ def test_supervised_executor_records_motion_and_post_release_view(tmp_path, monk
     monkeypatch.setattr(run2, 'connect', lambda sim: robot)
     monkeypatch.setattr(run.time, 'sleep', lambda seconds: None)
     monkeypatch.setattr('builtins.input', lambda prompt: 'y')
-    code = run2.main(['--live', '--execute', '--inspection-view', 'current',
-                      '--view', 'overview=current', '--view', 'close=candidate',
+    code = run2.main(['--live', '--execute', '--pile-model', 'geometry', '--inspection-view', 'current',
+                      '--view', 'overview=current', '--view', 'close=candidate', '--handeye', HANDEYE,
                       '--marker-xy', '0', '0', '--joint-mm', '3', '--positions', str(poses),
                       '--output', str(tmp_path)])
     assert code == 2 and seen == ['overview', 'close', 'before_place', 'inspect']
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
     assert report['motion_result'] == 'done'
     assert report['inspection_reference']['scan'] == '02_before_place.npz'
-    assert report['inspection']['status'] == 'unexpected surface height'
-    assert report['inspection']['outline_verification']['status'] == 'inconclusive'
+    assert report['inspection']['status'] == 'inconclusive'
+    assert len(report['placement_attempts']) == 1

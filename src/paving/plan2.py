@@ -174,6 +174,137 @@ def capture_bed(scan, frame, layout, joint):
 
 
 @dataclass
+class PlacementReference:
+    scan: stack.Scan
+    frame: BedFrame
+    stone: dict
+    ground: float
+
+    def standoff_mm(self):
+        top = self.frame.to_base([self.stone['x_mm'], self.stone['y_mm'],
+                                  self.ground + self.stone['height_mm']])
+        return float((self.scan.tbc - top) @ self.frame.axes[:, 2])
+
+    def measure(self, scan, position_mm, yaw_deg, height_mm):
+        """Fit the raised surface in bed millimetres using paired depth captures."""
+        result = {'order': self.stone['laying_order'], 'status': 'inconclusive',
+                  'position_tolerance_mm': position_mm, 'yaw_tolerance_deg': yaw_deg,
+                  'height_tolerance_mm': height_mm}
+        before = self.scan
+        if not same_wrist_calibration(before, scan):
+            return {**result, 'reason': 'depth captures use different wrist calibrations'}
+        if (not len(scan.B) or not np.isfinite(scan.B).all()
+                or math.dist(scan.tbc, before.tbc) > 5
+                or np.trace(before.Rbc.T @ scan.Rbc) < 1 + 2 * math.cos(math.radians(1))):
+            return {**result, 'reason': 'depth scan invalid or wrist view moved'}
+        stone = self.stone
+        xy = np.array([stone['x_mm'], stone['y_mm']])
+        dims = np.array([stone['length_mm'], stone['width_mm']])
+        expected_z = self.ground + stone['height_mm']
+        local = self.frame.local_points(scan)
+        uv = (local[:, :2] - xy) @ stone_axes(stone['angle_deg'])
+        near = np.all(np.abs(uv) <= dims / 2 + 40, axis=1)
+        # Exclude bedding and keep relief around the nominal top plane.
+        near &= np.abs(local[:, 2] - expected_z) < stone['height_mm'] / 2
+        after_pc = (scan.B[near] - before.tbc) @ before.Rbc
+        front = after_pc[:, 2] > 0
+        after = local[near][front]
+        if len(after) < 60:
+            return {**result, 'reason': 'too few depth samples near the expected brick top'}
+        before_pc = (before.B - before.tbc) @ before.Rbc
+        before_z = self.frame.local_points(before)[:, 2]
+        top_pc = (self.frame.to_base([*xy, expected_z]) - before.tbc) @ before.Rbc
+        if top_pc[2] <= 0:
+            return {**result, 'reason': 'slot is behind the reference camera'}
+        z0 = depth_at_rays(after_pc[front], before_pc, before_z, top_pc[2])
+        top = after[after[:, 2] - z0 > stone['height_mm'] / 2]
+        result['new_depth_points'] = len(top)
+        if len(top) < 60:
+            return {**result, 'reason': 'too little newly raised surface in the depth pair'}
+
+        (x, y), (length, width), angle = cv2.minAreaRect(top[:, :2].astype(np.float32))
+        if length < width:
+            length, width, angle = width, length, angle + 90
+        measured_dims = np.array([length, width])
+        if np.any(measured_dims < dims - 8) or np.any(measured_dims > dims + 5):
+            return {**result, 'reason': 'raised footprint is incomplete or matches more than one object'}
+        center = np.array([x, y])
+        aligned = (top[:, :2] - center) @ stone_axes(angle)
+        bins = np.clip(((aligned / measured_dims + .5) * [5, 3]).astype(int), [0, 0], [4, 2])
+        if np.min(np.bincount(bins[:, 0] * 3 + bins[:, 1], minlength=15)) < 2:
+            return {**result, 'reason': 'depth coverage has holes across the brick top'}
+        a = np.column_stack((aligned, np.ones(len(top))))
+        u, v, z = np.linalg.lstsq(a, top[:, 2], rcond=None)[0]
+        if np.percentile(np.abs(top[:, 2] - a @ [u, v, z]), 95) > 4:
+            return {**result, 'reason': 'raised depth points do not form one reliable top plane'}
+
+        offset = center - xy
+        yaw = (angle - stone['angle_deg'] + 90) % 180 - 90
+        height = float(z - expected_z)
+        max_height = abs(height) + float(np.abs([u, v]) @ (dims / 2))
+        position = float(np.linalg.norm(offset))
+        limits_met = position <= position_mm and abs(yaw) <= yaw_deg and max_height <= height_mm
+        return {**result, 'status': 'verified' if limits_met else 'out of tolerance',
+                'center_xy_bed_mm': center.tolist(), 'yaw_bed_deg': angle % 180,
+                'top_bed_mm': float(z), 'size_mm': measured_dims.tolist(),
+                'offset_xy_mm': offset.tolist(), 'position_error_mm': position,
+                'offset_yaw_deg': yaw, 'offset_height_mm': height, 'max_height_error_mm': max_height,
+                'tilt_deg': math.degrees(math.atan(math.hypot(u, v)))}
+
+
+def stone_axes(angle):
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return np.array([[c, -s], [s, c]])
+
+
+def same_wrist_calibration(before, after):
+    def extrinsic(scan):
+        inverse = stack.quat_to_R(scan.q).T
+        return inverse @ scan.Rbc, inverse @ (scan.tbc - scan.tool)
+
+    r0, t0 = extrinsic(before)
+    r1, t1 = extrinsic(after)
+    return (np.allclose(r0, r1, atol=1e-6) and np.allclose(t0, t1, atol=.01)
+            and np.allclose(before.K, after.K) and np.allclose(before.D.ravel(), after.D.ravel()))
+
+
+def depth_at_rays(after, before_pc, before_z, standoff):
+    """Look up the bed height along each ray in the reference camera's view."""
+    def project(pc):
+        return pc[:, :2] * (standoff / pc[:, 2, None])
+
+    rays = project(after)
+    origin = np.floor(rays.min(axis=0)) - 8
+    size = (np.ceil(rays.max(axis=0)) + 9 - origin).astype(int)
+    heights = np.full(len(after), np.nan)
+    if np.any(size > 1000):
+        return heights
+    valid = np.isfinite(before_pc).all(axis=1) & (before_pc[:, 2] > 0)
+    xy = np.rint(project(before_pc[valid]) - origin).astype(int)
+    inside = np.all((xy >= 0) & (xy < size), axis=1)
+    x, y = xy[inside].T
+    if not len(x):
+        return heights
+    # One millimetre per cell at the nominal top plane. Keep the closest return
+    # when samples share a cell, and leave holes beyond 6 mm unobserved.
+    depths = np.full((size[1], size[0]), np.inf)
+    camera_depth = before_pc[valid, 2][inside]
+    np.minimum.at(depths, (y, x), camera_depth)
+    grid = np.zeros_like(depths)
+    nearest = camera_depth == depths[y, x]
+    grid[y[nearest], x[nearest]] = before_z[valid][inside][nearest]
+    seen = np.isfinite(depths)
+    distance, labels = cv2.distanceTransformWithLabels(
+        (~seen).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    lookup = np.empty(int(labels.max()) + 1)
+    lookup[labels[seen]] = grid[seen]
+    ax, ay = np.rint(rays - origin).astype(int).T
+    matched = distance[ay, ax] <= 6
+    heights[matched] = lookup[labels[ay[matched], ax[matched]]]
+    return heights
+
+
+@dataclass
 class Planner:
     layout: dict
     marker_xy: tuple
@@ -374,6 +505,76 @@ class Planner:
                 return t
             self.reasons.extend(problems)
         return None
+
+    def placement_slot(self):
+        return next((stone, ground) for stone, ground in self.slots if stone['laying_order'] == self.target['stone'])
+
+    def placement_reference(self, scan):
+        stone, ground = self.placement_slot()
+        points = self.frame.local_points(scan)
+        points = points[np.isfinite(points).all(axis=1)]
+        observed = surface(points, stone, self.joint)
+        if observed is None or abs(observed - ground) > 12:
+            raise ValueError('depth reference does not confirm the planned slot and its margin are empty')
+        return PlacementReference(scan, self.frame, stone, observed)
+
+    def correction_target(self, reference, scan, measurement):
+        """Grasp the measured brick and put it back at the original seated pose."""
+        if measurement['status'] != 'out of tolerance' or measurement['tilt_deg'] > 4:
+            raise ValueError('depth cannot support a flat correction grip')
+        cx, cy = measurement['center_xy_bed_mm']
+        top = self.frame.to_base([cx, cy, measurement['top_bed_mm']])
+        stone = reference.stone
+        measured_yaw = measurement['yaw_bed_deg']
+
+        def heading(angle):
+            direction = self.frame.axes[:, :2] @ stone_axes(angle)[:, 0]
+            return math.degrees(math.atan2(direction[1], direction[0]))
+
+        _, ground = self.placement_slot()
+        shift = self.frame.axes[:, 2] * (reference.ground - ground)
+        place = self.target['place'].moved(*map(float, shift))
+        relative = stack.quat_to_R(place.q) @ stack.quat_to_R(self.reference.q).T
+        place_yaw = math.degrees(math.atan2(relative[1, 0], relative[0, 0]))
+        yaw = (heading(measured_yaw) - heading(stone['angle_deg']) + 90) % 180 - 90
+        grip_yaw = place_yaw + yaw
+        px, py = stack.tool_xy(top[:2], grip_yaw, self.settings)
+        contact = self.settings['pressed_z'] - self.settings['layer_top_z']
+        pick = Pose(float(px), float(py), float(top[2]) + contact, stack.turn_z(place.q, yaw), place.conf)
+        seat_top = self.frame.to_base([stone['x_mm'], stone['y_mm'], reference.ground + stone['height_mm']])
+        if not (self.camera_room(scan, pick, grip_yaw, top[2])
+                and self.camera_room(reference.scan, place, place_yaw, seat_top[2])
+                and self.camera_room(scan, place, place_yaw, seat_top[2], measurement)):
+            raise ValueError('depth does not show camera housing clearance for the correction')
+
+        local = self.frame.local_points(scan)
+        uv = (local[:, :2] - [stone['x_mm'], stone['y_mm']]) @ stone_axes(stone['angle_deg'])
+        dims = np.array([stone['length_mm'], stone['width_mm']])
+        in_slot = np.all(np.abs(uv) <= dims / 2 + self.joint, axis=1)
+        if np.any(in_slot & ~self.brick_points(local, measurement) & (local[:, 2] > reference.ground + 12)):
+            raise ValueError('depth shows an obstruction in the corrected slot')
+        carry_z = max(place.z, pick.z + FIRST_TOUCH_ABOVE_PRESSED) + 150
+        target = {**self.target, 'pick': pick, 'place': place, 'carry_z': carry_z, 'layer': 0}
+        problems = check_plan([target], self.box, Recipe())
+        if problems:
+            raise ValueError('; '.join(problems))
+        return target
+
+    @staticmethod
+    def brick_points(local, measurement):
+        uv = (local[:, :2] - measurement['center_xy_bed_mm']) @ stone_axes(measurement['yaw_bed_deg'])
+        return (np.all(np.abs(uv) <= np.asarray(measurement['size_mm']) / 2 + 4, axis=1)
+                & (local[:, 2] <= measurement['top_bed_mm'] + 8))
+
+    def camera_room(self, scan, pose, yaw, top_z, lifted=None):
+        xy = stack.camera_xy([pose.x, pose.y], yaw, scan.cam_in_tool)
+        uv = (scan.B[:, :2] - xy) @ stone_axes(yaw)
+        under = np.all((uv >= -40) & (uv < 40), axis=1)
+        if lifted is not None:
+            under &= ~self.brick_points(self.frame.local_points(scan), lifted)
+        bins = ((uv[under] + 40) * (3 / 80)).astype(int)
+        return (bool(np.all(np.bincount(bins[:, 0] * 3 + bins[:, 1], minlength=9)))
+                and float(scan.B[under, 2].max()) <= top_z - self.settings['camera_room_mm'])
 
 
 def main(argv=None):
