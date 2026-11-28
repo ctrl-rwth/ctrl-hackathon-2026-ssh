@@ -299,6 +299,58 @@ def camera_spot(centre, yaw, ahead=95.0):
     return np.asarray(centre) + v[:2]
 
 
+PITCH = 78.0                           # block height = layer pitch on the stack, mm
+
+
+def place_in_layers(rects, s, z_render, far_depth=True):
+    """Each block's height from how big it looks in the top view rendered at z_render: a block one layer
+    (78 mm) lower looks about 7 % smaller (it is farther from the camera). Heights are snapped to layers of
+    78 mm below the highest layer found, and the outline is moved along the camera rays to that height.
+    Independent of the ToF depth, which reads bright tops 20-80 mm high in a far scan (used only to cross-check
+    the order). Adds layer (0 = top), z_layer, z_far (depth, biased) and poly_view (outline as drawn)."""
+    c, cz = s["tbc"][:2], float(s["tbc"][2])
+    H_r = cz - z_render
+    for r in rects:
+        scale = (r["length_mm"] + r["width_mm"]) / (L + W)
+        r["z_size"] = round(cz - H_r / scale, 1)
+        zf = depth_in_rect(s, r["centre"], r["yaw_deg"]) if far_depth else []
+        r["z_far"] = round(float(np.median(zf)), 1) if len(zf) >= 15 else None
+    good = sorted((r["z_size"] for r in rects if r["complete"]), reverse=True)
+    if not good:
+        good = sorted((r["z_size"] for r in rects), reverse=True)
+    top = [good[0]]                    # highest cluster: values within half a pitch of the highest one
+    for z in good[1:]:
+        if top[-1] - z < PITCH / 2:
+            top.append(z)
+        else:
+            break
+    z0 = float(np.median(top))
+    for r in rects:
+        layer = max(0, int(round((z0 - r["z_size"]) / PITCH)))
+        z_layer = z0 - PITCH * layer
+        k = (cz - z_layer) / H_r       # rays: view plane -> the block's own height
+        move = lambda q: [float(c[0] + (q[0] - c[0]) * k), float(c[1] + (q[1] - c[1]) * k)]
+        r["poly_view"] = r["poly_mm"]
+        r.update(layer=layer, z_layer=round(z_layer, 1), centre=move(r["centre"]),
+                 poly_mm=[move(q) for q in r["poly_mm"]],
+                 length_mm=round(r["length_mm"] * k, 1), width_mm=round(r["width_mm"] * k, 1))
+    # second opinion from the far depth. Its error differs per layer (bright top layer reads 50-80 mm high,
+    # lower layers 0-45), so it can only say "top layer or lower", not which lower layer.
+    top_d = [r["z_far"] for r in rects if r["layer"] == 0 and r["z_far"] is not None]
+    d0 = float(np.median(top_d)) if top_d else None
+    for r in rects:
+        lower = None if d0 is None or r["z_far"] is None else bool(r["z_far"] < d0 - PITCH / 2)
+        r["layer_depth"] = None if lower is None else (">=1" if lower else "0")
+        r["layer_sure"] = lower is None or lower == (r["layer"] > 0)
+        r["layer_hi"] = r["layer"] if r["layer_sure"] else 0          # unclear: others treat it as top layer
+    return z0
+
+
+def grown(r, by):
+    return cv2.boxPoints(((float(r["centre"][0]), float(r["centre"][1])), (W + 2 * by, L + 2 * by),
+                          -float(r["yaw_deg"]))).astype(np.float32)
+
+
 def check(r, all_rects, a, scan=None, layer_z=None):
     why = []
     if not r["complete"]:
@@ -310,8 +362,18 @@ def check(r, all_rects, a, scan=None, layer_z=None):
     if abs(r["yaw_deg"]) > a.max_yaw:
         why.append(f"turned {r['yaw_deg']:+.0f} deg, more than {a.max_yaw:g} from the taught pick orientation")
     cam = camera_spot(r["centre"], r["yaw_deg"])
+    my_layer = r.get("layer", 0)
+    if not r.get("layer_sure", True):
+        why.append(f"layer unclear: size says layer {r['layer']}, depth says layer {r['layer_depth']}")
     for o in all_rects:
-        if o is r:
+        if o is r or o.get("layer_hi", o.get("layer", 0)) >= my_layer:
+            continue
+        area, _ = cv2.intersectConvexConvex(grown(r, a.clearance), np.array(o["poly_mm"], np.float32))
+        if area > 1.0:
+            why.append(f"a block one layer higher is within {a.clearance:g} mm (gripper / camera would hit it)")
+            break
+    for o in all_rects:
+        if o is r or o.get("layer_hi", o.get("layer", 0)) > my_layer:      # lower blocks are out of the camera's way
             continue
         loc = Rz(-o["yaw_deg"])[:2, :2] @ (cam - np.asarray(o["centre"]))
         if abs(loc[0]) < W / 2 + 10 and abs(loc[1]) < L / 2 + 10:
@@ -321,6 +383,13 @@ def check(r, all_rects, a, scan=None, layer_z=None):
         near = scan["B"][np.linalg.norm(scan["B"][:, :2] - cam, axis=1) < 35, 2]
         if len(near) > 20 and np.percentile(near, 80) > layer_z - 25:
             why.append("depth: something at block height under the camera")
+        d = scan["B"][:, :2] - np.asarray(r["centre"])
+        loc = d @ Rz(-r["yaw_deg"])[:2, :2].T
+        ring = ((np.abs(loc[:, 0]) < W / 2 + a.clearance) & (np.abs(loc[:, 1]) < L / 2 + a.clearance)
+                & ~((np.abs(loc[:, 0]) < W / 2 + 8) & (np.abs(loc[:, 1]) < L / 2 + 8)))
+        zr = scan["B"][ring, 2]
+        if len(zr) > 30 and np.mean(zr > layer_z + PITCH / 2) > 0.05:
+            why.append(f"depth: something about one layer higher within {a.clearance:g} mm of the block")
     return why
 
 
@@ -376,10 +445,12 @@ def draw(view, rects, chosen=None, reasons=None, grasp=None, title=""):
     for i, r in enumerate(rects):
         ok = not (reasons or {}).get(i)
         col = (0, 220, 0) if r is chosen else ((0, 200, 255) if ok else (0, 0, 255))
-        pts = np.array([to_px(p) for p in r["poly_mm"]], np.int32)
+        poly = r.get("poly_view", r["poly_mm"])
+        pts = np.array([to_px(p) for p in poly], np.int32)
         cv2.polylines(img, [pts], True, col, 3 if r is chosen else 2)
-        cv2.putText(img, str(i), to_px(r["centre"]), cv2.FONT_HERSHEY_SIMPLEX, 0.6 / max(mm, 0.5), col, 2, cv2.LINE_AA)
-    if chosen is not None:
+        label = str(i) + (f" L{r['layer']}" if "layer" in r else "")
+        cv2.putText(img, label, tuple(pts.mean(axis=0).astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5 / max(mm, 0.5), col, 2, cv2.LINE_AA)
+    if chosen is not None and "poly_view" not in chosen:
         c = np.asarray(chosen["centre"])
         v = Rz(chosen["yaw_deg"]) @ np.array([0.0, L / 2, 0])
         cv2.line(img, to_px(c - v[:2]), to_px(c + v[:2]), (0, 220, 0), 1)
@@ -478,6 +549,8 @@ def main():
                          "28 Nov camera grab that used it landed off-centre along the block")
     ap.add_argument("--max-yaw", type=float, default=30.0, help="largest wrist turn from the taught orientation")
     ap.add_argument("--max-tilt", type=float, default=4.0, help="largest tilt of the block top, deg")
+    ap.add_argument("--clearance", type=float, default=60.0,
+                    help="no block one layer higher within this distance of the block's outline, mm")
     ap.add_argument("--size-tol-long", type=float, default=22.0)
     ap.add_argument("--size-tol-short", type=float, default=15.0)
     ap.add_argument("--over-z", type=float, default=390.0)
@@ -545,17 +618,22 @@ def main():
     fv = top_view(far, a.layer_z, x0, x1, y0, y1, 1.0)
     t = time.time()
     rects = det(fv)
-    say(f"far scan: {len(rects)} blocks found in {time.time() - t:.1f} s (view x {x0:.0f}..{x1:.0f}, y {y0:.0f}..{y1:.0f})")
+    z0 = place_in_layers(rects, far, a.layer_z)
+    n_layers = 1 + max((r["layer"] for r in rects), default=0)
+    say(f"far scan: {len(rects)} blocks found in {time.time() - t:.1f} s (view x {x0:.0f}..{x1:.0f}, y {y0:.0f}..{y1:.0f}); "
+        f"{n_layers} layer(s), top layer at about z {z0:.0f} by block size")
     reasons = {i: check(r, rects, a) for i, r in enumerate(rects)}
     for i, r in enumerate(rects):
-        say(f"  [{i}] centre ({r['centre'][0]:.0f}, {r['centre'][1]:.0f}) yaw {r['yaw_deg']:+.1f} size "
-            f"{r['length_mm']:.0f} x {r['width_mm']:.0f} score {r['score']:.2f}: " + ("; ".join(reasons[i]) or "OK"))
+        say(f"  [{i}] layer {r['layer']}{'' if r['layer_sure'] else '?'} (z {r['z_layer']:.0f}; depth read {r['z_far']}) centre ({r['centre'][0]:.0f}, "
+            f"{r['centre'][1]:.0f}) yaw {r['yaw_deg']:+.1f} size {r['length_mm']:.0f} x {r['width_mm']:.0f} "
+            f"score {r['score']:.2f}: " + ("; ".join(reasons[i]) or "OK"))
     ok = [i for i in reasons if not reasons[i]]
     if a.pick is not None:
         ci = a.pick
     elif ok:
         # prefer the most confident, least turned block; then the one nearest the robot (shorter reach)
-        ci = min(ok, key=lambda i: (-round(rects[i]["score"], 1), abs(rects[i]["yaw_deg"]), math.hypot(*rects[i]["centre"])))
+        ci = min(ok, key=lambda i: (rects[i]["layer"], -round(rects[i]["score"], 1), abs(rects[i]["yaw_deg"]),
+                                    math.hypot(*rects[i]["centre"])))
     else:
         cv2.imwrite(str(a.out / "far.jpg"), draw(fv, rects, None, reasons, title="far scan: no block can be gripped"))
         raise SystemExit("STOP: no block passes the checks (see far.jpg)")
@@ -579,7 +657,7 @@ def main():
         close = load_scan(a.close)
     else:
         close = None
-    top_z, final = a.layer_z, chosen
+    top_z, final = chosen.get("z_layer", a.layer_z), chosen
     if close is not None:
         zs = depth_in_rect(close, chosen["centre"], chosen["yaw_deg"])
         if len(zs) < 30:
@@ -595,10 +673,12 @@ def main():
         zs = depth_in_rect(close, final["centre"], final["yaw_deg"])
         top_z, spread = float(np.median(zs)), float(np.subtract(*np.percentile(zs, [90, 10])))
 
-        def same_layer(r):
+        for r in near:                                   # close depth is accurate: layer from the 78 mm block height
             z = depth_in_rect(close, r["centre"], r["yaw_deg"])
-            return len(z) > 30 and abs(float(np.median(z)) - top_z) < 30
-        near = [r for r in near if r is final or same_layer(r)]       # drop outlines on the floor / lower layers
+            r["z_close"] = float(np.median(z)) if len(z) > 30 else None
+            r["layer"] = 0 if r["z_close"] is None else int(round((top_z - r["z_close"]) / PITCH))
+            r["layer_hi"], r["layer_sure"] = r["layer"], True
+        near = [r for r in near if r is final or (r["z_close"] is not None and r["layer"] >= -1)]
         why = check(final, near, a, close, top_z)
         tilt, normal = top_plane(depth_in_rect(close, final["centre"], final["yaw_deg"], points=True))
         say(f"block top in 3D (robot base, mm): centre ({final['centre'][0]:.1f}, {final['centre'][1]:.1f}, {top_z:.1f}), "
