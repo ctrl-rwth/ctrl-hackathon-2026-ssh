@@ -75,21 +75,21 @@ def test_one_stone_exact_sequence():
            else ("vacuum", e[1]) for e in replay(r)]
     px, py, lx, ly = PICK.x, PICK.y, PLACE.x, PLACE.y
     assert got == [
-        ("move", -600.0, -100.0, CARRY, 50.0, True),      # straight up, empty
-        ("move", px, py, CARRY, 80.0, False),             # joint move to above the pick spot
+        ("move", -600.0, -100.0, CARRY, 100.0, True),     # straight up, empty
+        ("move", px, py, CARRY, 100.0, False),            # to above the pick spot, empty: asked 200, the fake's joint move caps at 100
         ("vacuum", False),                                # suction off before going down
-        ("move", px, py, -74.0, 30.0, True),
+        ("move", px, py, -74.0, 60.0, True),              # free air, empty
         ("move", px, py, -118.0, 15.0, True),
         ("move", px, py, -124.0, 5.0, True),              # last 6 mm at 5 mm/s
         ("vacuum", True),
         ("move", px, py, -84.0, 20.0, True),              # lift 40 mm, held-check here
         ("move", px, py, CARRY, 20.0, True),              # straight up with the stone
-        ("move", lx, ly, CARRY, 80.0, False),             # joint move to above the place spot
+        ("move", lx, ly, CARRY, 100.0, False),            # carry with the stone
         ("move", lx, ly, -247.0, 30.0, True),             # set_down: to 30 mm above the seat
         ("move", lx, ly, -277.0, 5.0, True),              # last 30 mm at 5 mm/s
         ("vacuum", False),                                # only now
         ("move", lx, ly, -217.0, 20.0, True),
-        ("move", lx, ly, CARRY, 50.0, True),              # leave the row
+        ("move", lx, ly, CARRY, 100.0, True),             # leave the row
     ]
 
 
@@ -214,9 +214,85 @@ def test_real_run_asks_before_every_stone_and_for_the_held_check(tmp_path, monke
         return next(answers)
     monkeypatch.setattr("builtins.input", fake_input)
     rc = lay_row.main(["row_pick", "row_place", "-n", "3", "--place-dir", "row_far", "--pick-dir-xy", "0", "-1",
-                       "--positions", str(_positions(tmp_path)), "--real"])
+                       "--positions", str(_positions(tmp_path)), "--real", "--confirm", "each"])
     assert rc == 2 and len(prompts) == 4
     assert "Start? [y/N]" in prompts[0] and "is the stone held? [y/N]" in prompts[1]
     log = json.loads(next((tmp_path / "logs").glob("*-real.json")).read_text())
     assert log["result"] == "not held" and log["placed"] == 1 and log["stones"][1]["held_check"]["by"] == "held_ask"
     assert r.log[-2] == ("vacuum", False) and r.pose().z == -74.0
+
+
+def test_real_run_asks_once_by_default(tmp_path, monkeypatch):
+    """Default with --real: one question before the run, then only the held-check per stone."""
+    r, prompts = robot(), []
+    monkeypatch.setattr(lay_row, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(lay_row, "connect", lambda fake=False, sim=None: r)
+    answers = iter(["y", "y", "n"])                      # start the run, held 1, held 2 -> no
+
+    def fake_input(text):
+        assert prompts or r.log == [], "moved before the first question"
+        prompts.append(text)
+        return next(answers)
+    monkeypatch.setattr("builtins.input", fake_input)
+    rc = lay_row.main(["row_pick", "row_place", "-n", "3", "--place-dir", "row_far", "--pick-dir-xy", "0", "-1",
+                       "--positions", str(_positions(tmp_path)), "--real"])
+    assert rc == 2 and len(prompts) == 3
+    assert "3 stones" in prompts[0] and "Start? [y/N]" in prompts[0] and all("held" in p for p in prompts[1:])
+
+
+def test_real_run_not_confirmed_moves_nothing(tmp_path, monkeypatch):
+    r = robot()
+    monkeypatch.setattr(lay_row, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(lay_row, "connect", lambda fake=False, sim=None: r)
+    monkeypatch.setattr("builtins.input", lambda text: "n")
+    rc = lay_row.main(["row_pick", "row_place", "-n", "2", "--place-dir", "row_far", "--pick-dir-xy", "0", "-1",
+                       "--positions", str(_positions(tmp_path)), "--real"])
+    assert rc == 2 and r.log == []
+
+
+class TurningRobot(fake.FakeRobot):
+    """A fake with joint 1: turn_joint1 swings the tool about the base axis, as the real arm does."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.j1 = 0.0
+
+    def joints(self):
+        return [self.j1, 0, 0, 0, 0, 0]
+
+    def turn_joint1(self, delta_deg, speed=200.0):
+        import math
+        p = self._pose
+        c, s_ = math.cos(math.radians(delta_deg)), math.sin(math.radians(delta_deg))
+        self.j1 += delta_deg
+        self.log.append(("turn", round(delta_deg, 1), speed))
+        self._pose = Pose(c * p.x - s_ * p.y, s_ * p.x + c * p.y, p.z, p.q, p.conf)
+
+
+def test_carry_turns_joint_1_only_between_the_sides():
+    r = TurningRobot(start=Pose(-600.0, -100.0, 0.0), time_scale=0.0, verbose=False)
+    log = lay_row.run(r, lay_row.build_plan(PICK, PLACE, 1), out=lambda s: None)
+    assert log["result"] == "done"
+    turns = [e for e in r.log if e[0] == "turn"]
+    assert len(turns) == 2 and turns[0][2] == 200.0 and turns[1][2] == 100.0      # empty to the stack, loaded to the bed
+    assert not any(e[0] == "move" and e[3] is False for e in r.log), "no free joint move when joint 1 can turn"
+    i = r.log.index(turns[1])                                                     # the loaded carry
+    before, after = r.log[i - 1], r.log[i + 1]
+    assert before[0] == "move" and round(before[1].z, 1) == CARRY and after[0] == "move" and round(after[1].z, 1) == CARRY
+    assert (round(after[1].x, 1), round(after[1].y, 1)) == (PLACE.x, PLACE.y)
+
+
+def test_pick_provider_replaces_the_pick_and_none_stops(tmp_path):
+    other = Pose(-900.0, 40.0, -124.0, Q_PICK, (-2, 0, -3, 0))
+    r = robot()
+    log = lay_row.run(r, lay_row.build_plan(PICK, PLACE, 1), out=lambda s: None, pick_provider=lambda rb, t: other,
+                      box=lay_row.LAST_REAL_BOX)
+    assert log["result"] == "done" and log["stones"][0]["pick_from_camera"]["x"] == -900.0
+    assert any(e[0] == "move" and round(e[1].x) == -900 and round(e[1].z) == -124 for e in r.log)
+    r2 = robot()
+    log2 = lay_row.run(r2, lay_row.build_plan(PICK, PLACE, 1), out=lambda s: None, pick_provider=lambda rb, t: None)
+    assert log2["result"] == "stopped by operator" and r2.log == []
+    outside = Pose(-2000.0, 40.0, -124.0, Q_PICK, (-2, 0, -3, 0))
+    r3 = robot()
+    log3 = lay_row.run(r3, lay_row.build_plan(PICK, PLACE, 1), out=lambda s: None, pick_provider=lambda rb, t: outside,
+                       box=lay_row.LAST_REAL_BOX)
+    assert log3["result"] == "stopped by operator" and r3.log == []
