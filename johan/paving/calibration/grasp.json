@@ -1,0 +1,78 @@
+{
+  "status": "WORKS on two blocks (28 Nov 2026): first block attempts 3-5, its left neighbour attempt 6 at the first try",
+  "sequence": [
+    "suction OFF",
+    "hover above the block",
+    "go down to pressed height (15 mm/s, last 6 mm at 5 mm/s)",
+    "suction ON",
+    "wait 2.5 s",
+    "lift at 20 mm/s",
+    "check photo",
+    "to release: set the block down first, THEN suction off"
+  ],
+  "vacuum": {
+    "signal": "ABB_Scalable_IO_0_DO1",
+    "polarity": "INVERTED: DO1 = 0 is suction ON, DO1 = 1 is suction OFF",
+    "code": "ABBRobot.vacuum(True) already sends the right value"
+  },
+  "wrist": "level; joints 4/5/6 about -150 / 98 / -81 at the stack; gripper row parallel to the block's long side",
+  "camera_to_gripper_mm": {
+    "along_block_long_side": 0,
+    "gripper_behind_camera_nadir": 55,
+    "comment": "the point straight below the lens sits about 8 mm beyond the block's far long edge; the gripper is then on the block's middle line"
+  },
+  "heights_tool_z_mm": {
+    "first_touch": -107,
+    "pressed_for_grip": -124,
+    "comment": "flat stack layer near tool x -734..-742, y -335; one layer lower = 78 mm less. Press ~17 mm past first touch: the flange is tilted 4-5 deg so one side touches about 1 cm later"
+  },
+  "working_tool_pose": {
+    "x": -733.7,
+    "y": -335.0,
+    "z_pressed": -124.0,
+    "joints_at_hover": [
+      -151.6,
+      62.1,
+      42.0,
+      -150.5,
+      98.1,
+      -81.2
+    ]
+  },
+  "lift_check": "pick_tools._texture_match on the lower image half: score > 0.68 = block hangs on the gripper (0.78-0.81 when lifted, 0.4-0.57 when left behind)",
+  "found_by": "camera-guided approach + corrections from the user watching: more to the front, more right, 1-2 cm lower, and go down BEFORE switching suction on",
+  "attempt_log": "data/pick/attempts/log.jsonl (4 photos + poses per attempt in data/pick/attempts/NNN/)",
+  "lift_test": "28 Nov: held while lifting straight up to tool z +150 (27 cm above the stack) at 20 mm/s and for 5 s at the top; photo check HELD at every step (match 0.97-0.99); then set down at tool z -122 and released",
+  "no_drop_rules": [
+    "never switch suction off in the air",
+    "to release use pick_tools.set_down(): slow last 30 mm, stop at the seated height, THEN suction off, wait 1 s, lift",
+    "check by photo that the block is still held after every lift step (pick_tools._texture_match > 0.68)",
+    "carry low over a surface where possible"
+  ],
+  "next_block_rule": "neighbour in the same row = same tool pose shifted 198 mm along the row (block 195 + joint 3); done by dead reckoning, no camera correction needed. Check by depth image first that nothing raised lies inside the gripper footprint.",
+  "set_down": "fast (30 mm/s) only down to 30 mm above the seated height; last 30 mm at 5 mm/s; seated height = pressed height + 17 (tool z -107 on this layer); do NOT press; then suction off. A 30 mm/s approach to -110 triggered the robot's collision stop (attempt 6); recovery: PP to PavingMain, start, suction off, lift.",
+  "working_tool_poses": {
+    "first_block": {
+      "x": -741.7,
+      "y": -335.0
+    },
+    "left_neighbour": {
+      "x": -741.7,
+      "y": -533.0
+    },
+    "z_pressed": -124.0
+  },
+  "carry_rule": "After picking (user, 28 Nov): carry the block to the placing side by turning JOINT 1 ONLY, by the angle needed; do not turn any other joint for the transfer. The block's direction turns with joint 1 by the same angle. Small straight moves for the final approach / slide-in come after the turn.",
+  "place_slide": {
+    "tested": "28 Nov, attempt 7, left stack block: picked, lifted clear to tool z 0, placed back by slide-in; no collision stop, block flat and in line with its neighbours in the photo",
+    "steps": "lift clear (seated height + 88 or more) -> shift 30 mm toward the Husky -> down fast to 30 mm above half depth, then 5 mm/s to half depth (seated + 39) -> slide 30 mm away from the Husky at 5 mm/s -> lower to seated at 5 mm/s -> suction off -> lift",
+    "routine": "pick_tools.place_slide(robot, x, y, touch_z, q, conf, toward_husky_xy, offset=30, half=39)",
+    "verdict": "NOT GOOD (user, 28 Nov): the block jammed at half depth between its end neighbours and had to be pushed in by hand; my photo check wrongly called it fine. Do not use for slots that are closed on both ends."
+  },
+  "placing": {
+    "method": "straight down with pick_tools.set_down (last 30 mm at 5 mm/s, stop at the seated height, then suction off)",
+    "check": "pick_tools.place_checked(): after every placement go to tool z +80 and measure with the depth head: block top vs the neighbour behind it (limit 8 mm) and tilt (limit 3.5 deg, depth head has a 2.4 deg built-in slant along the block). Not flush -> grip again where it lies, lift clear, set down again, up to 2 retries, then stop and report.",
+    "baseline": "untouched block reads about +1 mm, 2.3 deg along, 1.8 deg across; block pushed in by hand reads +1.3 mm, 2.5 deg, -0.4 deg",
+    "tested_on_robot": false
+  }
+}

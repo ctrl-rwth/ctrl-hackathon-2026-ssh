@@ -26,9 +26,31 @@ The PC never moves the arm directly. It writes a target into RAPID variables ove
 | `python3 -s scripts/status.py --fake` | Same, against the fake robot |
 | `python3 -s scripts/demo_square.py` | Moves a 50 mm square on the fake robot |
 | `python3 -s scripts/demo_square.py --real` | Same on the GoFa, asks before every move |
-| `python3 -s scripts/vacuum_test.py signals` | Lists the controller's digital outputs. Read-only. |
-| `python3 -s scripts/vacuum_test.py use <DO>` | Sets which output drives the vacuum valve (restarts `PavingMain`, asks first) |
-| `python3 -s scripts/vacuum_test.py pulse` | Vacuum on for 3 s, then off. The arm doesn't move. Asks first. |
+
+## ROS 2 (Humble)
+
+`ros/` makes the arm a ROS 2 participant on top of the RWS client; no build step, no controller change.
+
+| Command | What it does |
+|---|---|
+| `ros/start.sh` | Bridge + robot model (tf) + RViz on the real robot, **dry run** (nothing moves) |
+| `ros/start.sh fake:=true` | Same with the fake robot |
+| `ros/start.sh enable_motion:=true speed_mm_s:=30.0` | Goals and vacuum requests are executed |
+
+| Interface | Type | Meaning |
+|---|---|---|
+| `/joint_states` | `sensor_msgs/JointState` | `joint_1`..`joint_6` in rad, 10 Hz |
+| `/tf` | | `base_link` → `tool0` from the CRB 15000-10/1.52 model |
+| `/gofa/tool_pose` | `geometry_msgs/PoseStamped` | tool0 in frame `base`, metres |
+| `/gofa/status` | `std_msgs/String` (JSON) | controller state, mode, ready, busy, last result |
+| `/gofa/goal_pose` | `geometry_msgs/PoseStamped` | straight-line move of tool0 (frame `base`); checked by PavingServer's workspace box |
+| `/gofa/vacuum` | `std_srvs/SetBool` | vacuum on / off |
+| `/gofa/stop` | `std_srvs/Trigger` | stop the RAPID program |
+
+Uses `ROS_DOMAIN_ID=77` unless set. The robot model in `ros/description/` comes from
+[augmentedfabricationlab/crb15000_fabrication_control](https://github.com/augmentedfabricationlab/crb15000_fabrication_control)
+(MIT); its forward kinematics match the real robot's reported tool position to 0.0 mm.
+Background and the EGM alternatives: [docs/2026-11-28-abb-ros2-options.md](docs/2026-11-28-abb-ros2-options.md).
 
 ## Sharing the robot with other teams
 

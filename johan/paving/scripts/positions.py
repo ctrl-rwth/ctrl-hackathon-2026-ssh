@@ -28,7 +28,7 @@ def main():
     ap.add_argument("action", choices=["save", "list", "goto"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("note", nargs="?", default="")
-    ap.add_argument("--speed", type=float, default=50.0)
+    ap.add_argument("--speed", type=float, default=30.0)
     a = ap.parse_args()
     store = load()
 

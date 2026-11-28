@@ -12,4 +12,5 @@ def connect(fake: bool = False):
     missing = [k for k in ("ROBOT_HOST", "ROBOT_USER", "ROBOT_PASSWORD") if not env.get(k)]
     if missing:
         raise SystemExit(f"missing in .env: {', '.join(missing)} (run ./set_login.sh)")
-    return ABBRobot(env["ROBOT_HOST"], env["ROBOT_USER"], env["ROBOT_PASSWORD"])
+    return ABBRobot(env["ROBOT_HOST"], env["ROBOT_USER"], env["ROBOT_PASSWORD"],
+                    source_ip=env.get("ROBOT_SOURCE_IP") or None)

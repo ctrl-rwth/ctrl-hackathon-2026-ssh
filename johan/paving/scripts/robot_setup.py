@@ -1,7 +1,7 @@
 """Puts our program on the shared GoFa, or takes it off again, without RobotStudio.
 
     python3 -s scripts/robot_setup.py install   stop the program, load rapid/PavingServer.mod, PP to PavingMain
-    python3 -s scripts/robot_setup.py start     start the program (motors must be on, AUTO mode)
+    python3 -s scripts/robot_setup.py start     PP to PavingMain, then start (motors on, AUTO mode)
     python3 -s scripts/robot_setup.py leave     stop, unload our module, PP back to main: the robot as we found it
 
 Needs AUTO mode (in manual mode the FlexPendant holds the edit rights). Nothing here moves the robot.
@@ -42,7 +42,8 @@ def main():
             step("load PavingServer.mod", robot.install_module, str(MODULE_FILE)) \
                 and step("program pointer to PavingMain", robot.pp_to_routine)
         elif a.action == "start":
-            step("start program", robot.start_program)
+            # PP reset first: after a stop or collision, a plain start would resume the interrupted move
+            step("program pointer to PavingMain", robot.pp_to_routine) and step("start program", robot.start_program)
         else:
             if st.rapid_running:
                 step("stop program", robot.stop_program)

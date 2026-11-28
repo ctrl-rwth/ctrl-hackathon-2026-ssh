@@ -5,27 +5,60 @@ the FlexPendant must grant them, in automatic mode the controller hands them out
 """
 from __future__ import annotations
 
+import subprocess
 import time
 from contextlib import contextmanager
 
 import requests
 import urllib3
+from requests.adapters import HTTPAdapter
 
 from .base import Pose, RobotError, RobotState
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)  # the controller uses a self-signed certificate
 
 ACCEPT = "application/hal+json;v=2.0"
+MAX_SPEED = 100.0  # mm/s; PavingServer caps at the same value. 80 for travel, 20-30 near stones (28 Nov).
+MAX_SPEED_JOINT = 300.0  # mm/s for joint moves (joint 1 turns); PavingServer max_speed_j
 FORM = "application/x-www-form-urlencoded;v=2.0"
+
+
+def local_ip_in_subnet(host: str) -> str | None:
+    """This computer's address in the same /24 as host, if it has one (Linux `ip`)."""
+    prefix = host.rsplit(".", 1)[0] + "."
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for token in out.split():
+        if token.startswith(prefix) and "/" in token:
+            return token.split("/")[0]
+    return None
+
+
+class SourceAddressAdapter(HTTPAdapter):
+    """Sends from a fixed local address. Needed when one network adapter carries several subnets
+    (robot, camera box): the system may otherwise pick the wrong source address and get no reply."""
+
+    def __init__(self, source_ip: str):
+        self.source_ip = source_ip
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["source_address"] = (self.source_ip, 0)
+        super().init_poolmanager(*args, **kwargs)
 
 
 class RWSClient:
     """Thin HTTP layer: login, session cookie, JSON parsing, error messages."""
 
-    def __init__(self, host: str, user: str, password: str, timeout: float = 5.0):
+    def __init__(self, host: str, user: str, password: str, timeout: float = 5.0, source_ip: str | None = None):
         self.base = f"https://{host}"
         self.timeout = timeout
         self.s = requests.Session()
+        source_ip = source_ip or local_ip_in_subnet(host)
+        if source_ip:
+            self.s.mount("https://", SourceAddressAdapter(source_ip))
         self.s.auth = (user, password)
         self.s.verify = False
         self.s.headers["Accept"] = ACCEPT
@@ -71,8 +104,9 @@ class RWSClient:
 class ABBRobot:
     """The real GoFa. Commands go through the PavingServer module running in task T_ROB1."""
 
-    def __init__(self, host: str, user: str, password: str, task: str = "T_ROB1", module: str = "PavingServer"):
-        self.rws = RWSClient(host, user, password)
+    def __init__(self, host: str, user: str, password: str, task: str = "T_ROB1", module: str = "PavingServer",
+                 source_ip: str | None = None):
+        self.rws = RWSClient(host, user, password, source_ip=source_ip)
         self.sym = f"/rw/rapid/symbol/RAPID/{task}/{module}"
 
     # ---- reading
@@ -90,62 +124,97 @@ class ABBRobot:
         return Pose(f("x"), f("y"), f("z"), (f("q1"), f("q2"), f("q3"), f("q4")),
                     (int(f("cf1")), int(f("cf4")), int(f("cf6")), int(f("cfx"))))
 
+    def joints(self) -> list:
+        """Joint angles 1..6 in degrees."""
+        j = self.rws.first_state(self.rws.get("/rw/motionsystem/mechunits/ROB_1/jointtarget"))
+        return [float(j[f"rax_{i}"]) for i in range(1, 7)]
+
     def read(self, name: str) -> str:
         return self.rws.first_state(self.rws.get(f"{self.sym}/{name}/data"))["value"]
 
     # ---- commands
     def move(self, target: Pose, speed: float = 50.0, linear: bool = True, timeout: float = 60.0) -> None:
+        """timeout is a minimum: a long or slow move (low FlexPendant run speed) gets as long as it needs."""
+        speed = min(speed, MAX_SPEED)
+        here = self.pose()
+        dist = ((target.x - here.x) ** 2 + (target.y - here.y) ** 2 + (target.z - here.z) ** 2) ** 0.5
+        timeout = max(timeout, self._expected_s(dist, speed))
         self._command(2 if linear else 1, timeout, cmd_target=to_robtarget(target), cmd_speed=f"{speed:g}")
 
+    def move_joints(self, joints_deg: list, speed: float = 50.0, timeout: float = 90.0) -> None:
+        """Move to joint angles (degrees). Joint moves may be faster than straight moves (MAX_SPEED_JOINT)."""
+        speed = min(speed, MAX_SPEED_JOINT)
+        j = ",".join(f"{a:.3f}" for a in joints_deg)
+        self._command(5, timeout, cmd_joints=f"[[{j}],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]]", cmd_speed=f"{speed:g}")
+
+    def turn_joint1(self, delta_deg: float, speed: float = 200.0) -> None:
+        """Carry by turning joint 1 only (user rule, 28 Nov): every other joint stays exactly where it is."""
+        j = self.joints()
+        if not -260.0 <= j[0] + delta_deg <= 260.0:
+            raise ValueError(f"joint 1 would reach {j[0] + delta_deg:.1f} deg")
+        self.move_joints([j[0] + delta_deg] + j[1:], speed=speed)
+
     def vacuum(self, on: bool) -> None:
-        self._command(3 if on else 4, timeout=5.0)
+        """Suction on / off. The valve on this gripper is inverted: output DO1 = 0 means suction ON and
+        DO1 = 1 means suction OFF (seen on the robot 28 Nov: with the old logic it sucked while going
+        down and let go at the stone). PavingServer command 3 sets DO1 = 1, command 4 sets DO1 = 0."""
+        self._command(4 if on else 3, timeout=5.0)
+
+    def speed_ratio(self) -> float:
+        """FlexPendant run speed (override) in percent; 100 if it cannot be read."""
+        try:
+            return float(self.rws.first_state(self.rws.get("/rw/panel/speedratio"))["speedratio"])
+        except (RobotError, KeyError, ValueError, requests.RequestException):
+            return 100.0
+
+    def _expected_s(self, dist_mm: float, speed: float) -> float:
+        """Generous time for a move: twice the nominal time at the current run speed, plus 15 s."""
+        eff = max(1.0, speed * max(self.speed_ratio(), 1.0) / 100.0)
+        return 2.0 * dist_mm / eff + 15.0
+
+    def _rapid_running(self) -> bool:
+        return self.rws.first_state(self.rws.get("/rw/rapid/execution"))["ctrlexecstate"] == "running"
+
+    def _num(self, name: str) -> int:
+        return int(float(self.read(name)))
 
     def _command(self, cmd_type: int, timeout: float, **values: str) -> None:
+        """Sends one command and waits until PavingServer reports it done.
+
+        Raises RobotError if the robot refuses it, if the program stops while it runs (collision, joint
+        limit, Stop button), or if it takes longer than timeout; on a timeout the program is stopped, so the
+        arm never keeps moving behind our back. Only one command is ever in flight."""
         st = self.state()
         if not st.ready_to_move:
             raise RobotError(f"robot not ready: {st.ctrl_state}, mode {st.op_mode}, RAPID running={st.rapid_running}")
-        cmd_id = int(float(self.read("cmd_id"))) + 1
+        last, done = self._num("cmd_id"), self._num("done_id")
+        if done != last:
+            raise RobotError(f"command {last} is still running or was never finished (done_id {done}); "
+                             "wait, or stop the program, reset the PP to PavingMain and start again")
+        cmd_id = last + 1
         with self.rws.edit_rights():
             for name, value in {**values, "cmd_type": str(cmd_type)}.items():
                 self.rws.post(f"{self.sym}/{name}/data", {"value": value})
             self.rws.post(f"{self.sym}/cmd_id/data", {"value": str(cmd_id)})  # last: this starts the command
         deadline = time.monotonic() + timeout
-        while int(float(self.read("done_id"))) != cmd_id:
+        polls = 0
+        while self._num("done_id") < cmd_id:
+            polls += 1
+            if polls % 5 == 0 and not self._rapid_running():
+                # the program stopped mid-command; done_id may still have been set just before the stop
+                if self._num("done_id") >= cmd_id:
+                    break
+                raise RobotError(f"program stopped during command {cmd_id} (collision, joint limit or Stop): "
+                                 "check the FlexPendant event log, then PP to PavingMain and start")
             if time.monotonic() > deadline:
-                raise RobotError(f"command {cmd_id} not finished after {timeout:.0f} s")
+                try:
+                    self.stop_program()
+                finally:
+                    raise RobotError(f"command {cmd_id} not finished after {timeout:.0f} s: program stopped")
             time.sleep(0.05)
-        status = int(float(self.read("status")))
+        status = self._num("status")
         if status < 0:
             raise RobotError(self.read("status_msg").strip('"'))
-
-    # ---- I/O (the PC only reads signals; RAPID switches the vacuum output)
-    def io_signals(self) -> list[dict]:
-        """All I/O signals on the controller: name, type (DI, DO, ...), value and title (network/device/name)."""
-        signals, path, seen = [], "/rw/iosystem/signals?start=0&limit=100", set()
-        while path and path not in seen and len(seen) < 100:
-            seen.add(path)
-            d = self.rws.get(path)
-            for s in d.get("_embedded", {}).get("resources") or d.get("state") or []:
-                signals.append({"name": s.get("name", ""), "type": s.get("type", ""),
-                                "value": s.get("lvalue", ""), "title": s.get("_title", "")})
-            href = d.get("_links", {}).get("next", {}).get("href")
-            path = None if not href else href if href.startswith("/") else "/rw/iosystem/" + href
-        return signals
-
-    def io_value(self, name: str) -> str:
-        for s in self.io_signals():
-            if s["name"] == name:
-                return s["value"]
-        raise RobotError(f"no I/O signal called {name}")
-
-    def set_vacuum_signal(self, name: str) -> None:
-        """Tells PavingServer which digital output drives the vacuum valve. PavingMain reads it only when it
-        starts, so this stops the program and puts the program pointer back to PavingMain. Start it again after."""
-        if self.state().rapid_running:
-            self.stop_program()
-        with self.rws.edit_rights():
-            self.rws.post(f"{self.sym}/vacuum_signal/data", {"value": f'"{name}"'})
-        self.pp_to_routine()
 
     def set_limits(self, x: tuple, y: tuple, z: tuple) -> None:
         """Workspace box (mm, base frame) that PavingServer checks every target against."""

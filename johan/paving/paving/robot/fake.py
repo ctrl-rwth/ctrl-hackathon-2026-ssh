@@ -21,11 +21,15 @@ class FakeRobot:
     def pose(self) -> Pose:
         return self._pose
 
+    def joints(self) -> list:
+        """A fixed, plausible pose over the paving bed: the fake robot has no kinematics."""
+        return [-154.8, 74.7, -23.2, 0.7, 35.9, -241.7]
+
     def move(self, target: Pose, speed: float = 50.0, linear: bool = True, timeout: float = 60.0) -> None:
         for axis, (lo, hi) in LIMITS.items():
             if not lo <= getattr(target, axis) <= hi:
                 raise RobotError("target outside workspace limits")
-        speed = max(1.0, min(speed, 250.0))
+        speed = max(1.0, min(speed, 100.0))
         dist = math.dist((self._pose.x, self._pose.y, self._pose.z), (target.x, target.y, target.z))
         time.sleep(dist / speed * self.time_scale)
         self._say(f"{'MoveL' if linear else 'MoveJ'} to ({target.x:.1f}, {target.y:.1f}, {target.z:.1f}) "
