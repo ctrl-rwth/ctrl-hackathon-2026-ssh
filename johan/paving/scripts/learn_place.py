@@ -137,8 +137,38 @@ def place_in_corner(robot, look, prm, log_dir):
     return {"target": [tx, ty], "seat_z": seat, "shallow_z": shallow}
 
 
-def regrip(robot, placed, look):
-    """Grip the placed block again where it lies and lift it clear."""
+HELD_MIN = 0.68   # pt._texture_match score: 0.70-0.84 on held blocks, 0.03-0.04 on the two failed re-grips (28 Nov)
+
+
+class NotHeld(RuntimeError):
+    """The gripper is empty when a block should hang on it. Stop: placing or learning now would be meaningless."""
+
+
+def set_grip_state(held, **extra):
+    f = LEARN / "grip_state.json"
+    st = json.loads(f.read_text()) if f.exists() else {}
+    st.update(held=bool(held), checked=time.strftime("%H:%M:%S"), **extra)
+    LEARN.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(st))
+
+
+def check_held(ref, img, what):
+    """ref: photo with the cups pressed on the block and suction on; img: photo after lifting. A block that hangs
+    on the cups keeps its place in the image. Raises NotHeld otherwise. Suction is left as it is: if the check
+    is wrong and a block does hang there, switching off would drop it."""
+    score = pt._texture_match(ref, img)[2]
+    held = score > HELD_MIN
+    set_grip_state(held, score=score, after=what)
+    print(f"held check after {what}: score {score:.2f} -> {'HELD' if held else 'NOT HELD'}")
+    if not held:
+        raise NotHeld(f"no block on the gripper after {what} (match {score:.2f}, needs > {HELD_MIN}). "
+                      "Suction is still on. Look at the photos, then grip again by hand or with pick_tools.")
+    return score
+
+
+def regrip(robot, placed, look, log_dir=None):
+    """Grip the placed block again where it lies and lift it clear. Raises NotHeld if the block stayed down
+    (on 28 Nov that went unnoticed and three cycles ran with an empty gripper)."""
     from paving.robot import Pose
     q, conf = tuple(look["q"]), tuple(look["conf"])
     tx, ty = placed["target"]
@@ -148,14 +178,28 @@ def regrip(robot, placed, look):
     robot.move(Pose(tx, ty, pressed, q, conf), speed=5, linear=True)
     robot.vacuum(True)
     time.sleep(2.5)
+    ref = h.grab_2d()
     robot.move(Pose(tx, ty, placed["seat_z"] + 120, q, conf), speed=20, linear=True)
+    time.sleep(0.8)
+    img = h.grab_2d()
+    if log_dir is not None:
+        cv2.imwrite(str(Path(log_dir) / "regrip_pressed.jpg"), ref)
+        cv2.imwrite(str(Path(log_dir) / "regrip_lifted.jpg"), img)
+    return check_held(ref, img, "re-grip")
 
 
 def cycle(robot, look, n):
+    """One place + measure + learn step. Refuses to start unless the last held check passed."""
+    f = LEARN / "grip_state.json"
+    st = json.loads(f.read_text()) if f.exists() else {}
+    if not st.get("held"):
+        raise NotHeld("grip_state.json says no block is held: grip one first (regrip() or a pick followed by "
+                      "set_grip_state(True)); a cycle with an empty gripper teaches the correction nonsense")
     prm = params()
     d = LEARN / f"{n:03d}"
     d.mkdir(parents=True, exist_ok=True)
     placed = place_in_corner(robot, look, prm, d)
+    set_grip_state(False, after="place")       # released: the next cycle needs a fresh, checked grip
     from paving.robot import Pose
     robot.move(Pose(look["x"], look["y"], look["z"], tuple(look["q"]), tuple(look["conf"])), speed=30, linear=True)
     time.sleep(1.0)
