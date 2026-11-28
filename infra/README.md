@@ -144,3 +144,33 @@ The VM path is for SSH/code only. For data:
 2. **USB stick** (`CTRLSSH`, exFAT) for one-off copies.
 3. **Ethernet cable / small switch** between laptops for repeated transfers (not connected to the
    uni network — RWTH rules forbid own routers/APs on their network).
+
+## 8. Run ABB simulation on Windows from the Mac
+
+The shared Mac is the development host. The Windows PC hosts RobotStudio and WSL. RobotStudio starts the
+ABB Virtual Controller, and the Python client in WSL talks to it on a Windows loopback port. SSH starts
+the Python process. Use Remote Desktop if you need the RobotStudio window.
+
+1. **Windows access.** Use a Windows account with OpenSSH public-key access. Both computers need a network
+   route to each other, such as an accepted Tailscale device share. Confirm the SSH host key with the
+   Windows owner, then try `ssh <windows-user>@<windows-host> wsl --list --verbose` from the Mac.
+   The helper below uses the default WSL distribution.
+2. **Code and credentials.** Use a Git clone in WSL and sync the selected commit through Git. The current
+   Python entry points are in `johan/paving/`. An existing standalone copy of the paving project also
+   works if it has the same entry points. Keep the virtual controller login in the WSL project's local
+   `.env`. Use the shared [PavingServer.mod](../src/rapid/PavingServer.mod) in the virtual station.
+3. **Start the GoFa station.** Open RobotStudio in the Windows desktop, start the GoFa Virtual Controller,
+   and identify its HTTPS Robot Web Services port. Follow the
+   [virtual controller setup](../johan/paving/docs/2026-11-28-offline-sim.md#level-3-robotstudio-virtual-controller).
+   WSL must reach the Windows service on `127.0.0.1`.
+4. **Run from the Mac.** Replace the host, absolute WSL project path and port in the examples.
+   Check status before starting the simulation demo.
+
+   ```sh
+   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh/johan/paving 4443 status
+   infra/windows/abb-vc.sh windows-ssh-alias /home/operator/ctrl-team-ssh/johan/paving 4443 demo
+   ```
+
+The helper sets the target to `127.0.0.1` with the supplied port, overriding any controller address in the
+project's `.env`. For the physical GoFa, use the approved Ethernet connection and the project's read-only
+status check from the connected computer. [Physical controller setup](../johan/paving/README.md#setup-laptop-wsl-ubuntu-2204)
