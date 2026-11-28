@@ -87,6 +87,59 @@ vlad/.venv/bin/python scripts/stack.py find \
 
 **Observed result on these files:** the first command found 12 outline candidates. The second returned exit code 2 and `no pickable stone found`. The candidates it tried failed housing clearance, depth coverage or flatness checks. This replay uses one saved close image for every candidate. A live close view would have to be taken over the actual candidate. Count this result as a demonstrated rejection.
 
+### Vlad's stages: bed map and pickup by detection
+
+All commands run from the repository root with `vlad/.venv/bin/python`. The offline ones work on the shared Mac today. What each stage does is described in [Plan 2](plan2.md#after-the-overview-recording--3d-bed-map-and-plan-projection).
+
+**Bed map from the start recording.** With the arm camera, take still shots from 3–5 high wrist poses over the bed. Use the capture tool so each shot saves the arm pose at exposure. Then run the map on the session folder:
+
+```sh
+python3 scripts/paving.py capture --label bed_view_1        # repeat for each pose; folders under data/captures/<session>/
+vlad/.venv/bin/python vlad/bed_localization/bed_from_arm.py data/captures/<session> --out data/runs/bed-map-01
+```
+
+Check `plan_on_<shot>.jpg` and `top_view_base.jpg`: the red frame must sit on the purple band's inner edge and the laid stones must sit in the plan's grey cells. In `bed_in_base.json`, the `check` block lists, for each frame side, how many edge pixels were used and their median distance in mm. It also gives where the manhole was seen. A JSON list `[{"image", "tool": [x, y, z], "q": [w, x, y, z]}]` works in place of capture folders.
+
+The Husky clip gives only a camera-relative map (see Plan 2):
+
+```sh
+vlad/.venv/bin/python vlad/bed_localization/bed_from_video.py data/johan-video/husky_cam_124821.mp4 \
+  --start 0 --end 60 --out data/vlad-bed-localization/husky_124821
+```
+
+**Pickup by detection.** Run it offline on the saved scans first, then in the simulator, then with a fake robot. Nothing moves in any of these:
+
+```sh
+vlad/.venv/bin/python vlad/block_detection/pick_pipeline.py --far data/johan-handeye/scan1 --close data/johan-handeye/scan2
+vlad/.venv/bin/python vlad/block_detection/pick_pipeline.py --far data/johan-handeye/scan1 --close data/johan-handeye/scan2 --sim
+vlad/.venv/bin/python vlad/block_detection/pick_pipeline.py --live --fake
+```
+
+`--far` and `--close` also accept capture folders, for example `data/captures/<session>/<HHMMSS>_stack_far`. Each run writes `far.jpg`, `close.jpg` and `log.json` under `data/vlad-blocks-dataset/pick_runs/<time>/`. These show all candidates with their layer, the reasons each was rejected, the chosen stone, the cup footprint and every planned move.
+
+On the robot, run it only with the operator, on the laptop cabled to the robot and camera. It takes both scans itself and asks before every move:
+
+```sh
+vlad/.venv/bin/python vlad/block_detection/pick_pipeline.py --live --real
+```
+
+Before the first real grip:
+- Touch one stone top slowly and note the flange z. Pass it as `--pressed-z` (pressed height on the layer that the close scan reads as `--layer-z`), or correct `--depth-bias`.
+- Confirm the cup offset with a ruler on a held stone (`--cup-offset ACROSS ALONG`, default `30 0`).
+
+Check on turned stones from photos (no robot):
+
+```sh
+vlad/.venv/bin/python vlad/block_detection/check_rotated_grasp.py data/vlad-blocks-dataset/iphone_rotated_2026-11-28/*.png \
+  --out data/vlad-blocks-dataset/rotated_grasp_check
+```
+
+Regenerate the layout after a measured change (bed size, joint width, manhole):
+
+```sh
+vlad/.venv/bin/python vlad/paving_plan.py --g 0 --bed-size 2435
+```
+
 ### Placement-policy checks before hardware
 
 From the repository root, run the geometric comparison. It uses the Python standard library and applies the same seeded position and yaw errors to each strategy.
