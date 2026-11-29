@@ -384,9 +384,9 @@ def check_grip(scan, st, s, allow_flip=False, min_score=40.0):
         st.reason = f"outline score {st.score:.0f} below {min_score:.0f}: no clear 195 x 95 stone here"
     elif cover < 0.6:
         st.reason = f"top only {cover:.0%} seen at one height: outside the close view, partly hidden or broken"
-    elif spread > 12 or tilt > 4:
+    elif spread > 12 or (tilt > 4 and spread > 5):     # 29 Nov: flat stones (spread 3 mm) read 4.0-4.3 deg
         st.reason = f"top not flat (spread {spread:.0f} mm, tilt {tilt:.1f} deg)"
-    elif higher > 0.08:
+    elif higher > 0.08 and s.get("higher_ring_check", True):   # pick3 checks where the gripper really goes instead
         st.reason = "something higher stands right next to it"
     if st.reason:
         return st

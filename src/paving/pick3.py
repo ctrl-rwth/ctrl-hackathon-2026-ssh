@@ -100,7 +100,10 @@ def sweep_blocked(close, st, s: dict, rise_mm: float = 25.0):
         if zones["wrist side"].sum() < 30:
             return "the wrist side is outside the depth view: cannot tell whether a higher stone is there"
     for name, m in zones.items():
-        if m.sum() >= 30 and np.percentile(z[m], 80) > top + rise_mm:
+        # long sides and short ends: along and across the stone the gripper is only the two cups, inside the stone's
+        # outline (photo 29 Nov 09:50), so a neighbour one layer up (78 mm) is clear; camera and wrist stay strict
+        limit = top + (stack.H + 22 if name.startswith(("long side", "short end")) else rise_mm)
+        if m.sum() >= 30 and np.percentile(z[m], 80) > limit:
             return f"something {np.percentile(z[m], 80) - top:.0f} mm higher at the {name}: the gripper would hit it"
     # the wrist is a rigid body: ONE solid higher patch stops it, and what the camera does not see is not free.
     # 29 Nov 09:10: a stack one layer up filled < 20 % of the seen wrist zone (80th percentile +24, limit 25) and the
@@ -123,6 +126,29 @@ def sweep_blocked(close, st, s: dict, rise_mm: float = 25.0):
     return None
 
 
+def turned(close, st, s: dict):
+    """The same stone gripped the other way round (gripper turned 180 deg): camera and wrist swap sides. Returns the
+    turned stone if its camera has room and its sweep is clear, else None. 29 Nov: on the stepped pile the higher row
+    stood on the wrist side of almost every stone; 137 and 143 were taught by hand turned this way (28 Nov)."""
+    import copy
+    if getattr(close, "B", None) is None or getattr(close, "cam_in_tool", None) is None:
+        return None
+    t = copy.copy(st)
+    t.checks = dict(getattr(st, "checks", {}))
+    base = st.yaw if st.yaw is not None else stack.grip_yaws(st.angle, st.long_y, False)[0]
+    t.yaw = (base + 180.0 + 180.0) % 360.0 - 180.0
+    B = np.asarray(close.B, float)
+    cam = stack.camera_xy(stack.tool_xy((t.x, t.y), t.yaw, s), t.yaw, close.cam_in_tool)
+    under = stack._box_mask(B[:, :2], cam, (80, 80), t.yaw)
+    if under.sum() < 15 or t.layer_z - np.percentile(B[under, 2], 95) < s["camera_room_mm"]:
+        return None
+    if sweep_blocked(close, t, s):
+        return None
+    t.ok, t.reason = True, ""
+    t.checks["turned_180"] = True
+    return t
+
+
 def choose(det, close, s: dict, out=print, skip=()):
     """The closest stone that passes every grip check, or None. skip: (x, y) of stones not to take again."""
     if type(det).__name__ == "JohanDinoDetector":
@@ -136,7 +162,9 @@ def choose(det, close, s: dict, out=print, skip=()):
     for pose in stone_poses(det, close):
         if any(math.dist(pose["centre_xy_mm"], xy) < 60 for xy in skip):
             continue
-        st = pile_model.qualify(close, pose, s)
+        # a higher neighbour only matters where the gripper goes (short ends, camera, wrist, more than one layer at the
+        # long sides): sweep_blocked checks that; the blanket ring check refused most of the pile on 29 Nov 09:45
+        st = pile_model.qualify(close, pose, {**s, "higher_ring_check": False})
         x, y = pose["centre_xy_mm"]
         if st.ok and math.hypot(x, y) > MAX_REACH_MM:
             st.ok, st.reason = False, f"farther than {MAX_REACH_MM:.0f} mm from the base: too far out"
@@ -147,8 +175,11 @@ def choose(det, close, s: dict, out=print, skip=()):
             blocked = sweep_blocked(close, st, s)
             if blocked:
                 st.ok, st.reason = False, blocked
+        # turned grip: off by default until tried on the robot (the configuration is the taught one: joint 6 turns 180)
+        if not st.ok and s.get("allow_turned", False) and ("wrist" in st.reason or "camera housing" in st.reason):
+            st = turned(close, st, s) or st
         out(f"  stone ({x:.0f}, {y:.0f}) top {pose['top_z_mm']:.0f}, {math.hypot(x, y):.0f} mm from the base: "
-            + ("OK" if st.ok else st.reason))
+            + (("OK, gripper turned 180 deg" if getattr(st, "checks", {}).get("turned_180") else "OK") if st.ok else st.reason))
         if st.ok:
             return st
     return None
