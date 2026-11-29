@@ -7,7 +7,8 @@ Each round:
 1. camera pick (pick3, run3's picker): pile view -> close look -> closest stone that passes the grip checks;
 2. the arm goes above the stone and down to the pressed height, suction OFF;
 3. the program waits (Enter). If the cups are not centred: switch to manual, guide the cups onto the middle of the
-   stone (pressed as for a real grip), back to Auto + motors on, then Enter. The program restarts itself at PavingMain;
+   stone (pressed as for a real grip) and press Enter STILL IN MANUAL - the position is read there, because the
+   switch to Auto + motors on shifts the arm a little; then Auto + motors on and Enter again (restarts at PavingMain);
 4. the difference between where the arm went and where you put it, turned into the stone's own frame, corrects the
    across/along offset (out_mm, along_mm in data/site/stack.json) by GAIN; every round is logged;
 5. suction on, lift 40 mm, you answer whether it is held, then it is set back down where it was and released, lifted.
@@ -80,10 +81,14 @@ def main(argv=None) -> int:
             robot.move(Pose(pk.x, pk.y, pk.z + recipe.hover, pk.q, pk.conf), speed=recipe.approach_speed, linear=True)
             robot.move(Pose(pk.x, pk.y, pk.z + recipe.press_last_mm, pk.q, pk.conf), speed=recipe.press_speed, linear=True)
             robot.move(pk, speed=recipe.press_last_speed, linear=True)
-            input("Cups on the stone, suction OFF. If not centred: manual, guide the cups to the middle, back to Auto + "
-                  "motors on. Then press Enter (Ctrl-C ends) ")
-            restart_if_needed(robot)
+            input("Cups on the stone, suction OFF. If not centred: switch to MANUAL and guide the cups to the middle. "
+                  "STILL IN MANUAL, press Enter (Ctrl-C ends) ")
+            # read the taught position before Auto: switching to Auto + motors on shifts the arm a little (29 Nov)
             got = robot.pose()
+            input("Position read. Now back to Auto + motors on (no Play), then press Enter ")
+            restart_if_needed(robot)
+            after = robot.pose()
+            print(f"the switch to Auto moved the tool by {math.dist((got.x, got.y, got.z), (after.x, after.y, after.z)):.1f} mm")
             corr = correction(pk, got, st.yaw)
             moved = math.hypot(got.x - pk.x, got.y - pk.y)
             rec = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), round=k, stone=[st.x, st.y, st.top_z, st.yaw],
