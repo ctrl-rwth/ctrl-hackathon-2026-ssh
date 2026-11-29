@@ -56,3 +56,17 @@ def test_grid_picks_follow_the_brick_size_closest_first():
     p = dict(picks)
     assert (p["2,0"].x, p["2,0"].y, p["2,0"].z) == (-972.0, -151.0, -114.0)
     assert (p["0,1"].x, p["0,1"].y) == (-776.0, -349.0)
+
+
+def test_camera_pick_on_a_higher_layer_raises_the_carry():
+    from src.paving import run
+    from src.paving.robot import fake
+    pick = Pose(-785.0, -141.0, -121.0, (0.5, 0.5, 0.5, 0.5))
+    place = Pose(-189.0, -621.0, -292.0, (0.5, 0.5, 0.5, 0.5))
+    plan = run.build_plan(pick, place, 1, pick_dir=(0.0, 1.0))
+    high = Pose(-1125.0, -328.0, -41.0, (0.5, 0.5, 0.5, 0.5))
+    fake.LIMITS.update({"x": (-1500, 1050), "y": (-800, 800), "z": (-320, 950)})
+    robot = run.connect(fake=True)
+    log = run.run(robot, plan, held_check=run.held_auto, pick_provider=lambda r, t: high, out=lambda *a: None,
+                  box={"x": (-1500, 1050), "y": (-800, 800), "z": (-320, 950)})
+    assert log["result"] == "done"

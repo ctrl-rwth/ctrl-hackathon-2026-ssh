@@ -378,7 +378,8 @@ def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, conf
                 if found is None:
                     rec["result"] = "no pickable stone found"
                     raise Stopped(f"the camera found no pickable stone for stone {t['stone']}")
-                t = {**t, "pick": found}
+                # a stone on a higher layer than the taught pick needs a higher carry (same 150 mm clearance)
+                t = {**t, "pick": found, "carry_z": max(t["carry_z"], found.z + FIRST_TOUCH_ABOVE_PRESSED + 150.0)}
                 bad = check_plan([t], box, recipe)
                 if bad:
                     rec["result"] = "camera pick refused"
