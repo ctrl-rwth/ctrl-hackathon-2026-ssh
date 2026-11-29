@@ -84,13 +84,21 @@ def prepare(scan, frame, stone, height):
 
 def register(before, after, corners):
     """Estimate residual translation using features outside the new footprint's search region."""
+    translation = stationary_translation(before, after, corners, max_mm=3)
+    if translation is None:
+        return None
+    matrix = np.column_stack((np.eye(2), -translation))
+    return cv2.warpAffine(after, matrix, before.shape[::-1], borderMode=cv2.BORDER_REFLECT101)
+
+
+def stationary_translation(before, after, corners, max_mm):
     flow_options = dict(winSize=(11, 11), maxLevel=1)
     moved, forward, _ = cv2.calcOpticalFlowPyrLK(before, after, corners, None, **flow_options)
     returned, backward, _ = cv2.calcOpticalFlowPyrLK(after, before, moved, None, **flow_options)
     drift = (moved - corners).reshape(-1, 2)
     good = (forward.ravel() == 1) & (backward.ravel() == 1)
     good &= np.linalg.norm((returned - corners).reshape(-1, 2), axis=1) < .65
-    good &= np.linalg.norm(drift, axis=1) <= 3 / MM_PER_PIXEL
+    good &= np.linalg.norm(drift, axis=1) <= max_mm / MM_PER_PIXEL
     if np.count_nonzero(good) < 5:
         return None
     translation = np.median(drift[good], axis=0)
@@ -99,8 +107,13 @@ def register(before, after, corners):
         return None
     if np.linalg.norm(np.ptp(corners.reshape(-1, 2)[consistent], axis=0)) < 30 / MM_PER_PIXEL:
         return None
-    matrix = np.column_stack((np.eye(2), -np.median(drift[consistent], axis=0)))
-    return cv2.warpAffine(after, matrix, before.shape[::-1], borderMode=cv2.BORDER_REFLECT101)
+    return np.median(drift[consistent], axis=0)
+
+
+def stationary_offset_mm(reference, scan):
+    captured = rectify(scan, reference.base_points)
+    translation = stationary_translation(reference.image, captured, reference.features, max_mm=7)
+    return None if translation is None else float(np.linalg.norm(translation) * MM_PER_PIXEL)
 
 
 def compare(reference, scan, position_mm=2.0, yaw_deg=1.0):

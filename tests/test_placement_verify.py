@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from src.paving import placement_verify, plan2, run2, stack
+from src.paving import placement_verify, plan2, run2, run4, stack
 from src.paving.robot import Pose, RobotError, fake
 from src.paving.run import LAST_REAL_BOX
 
@@ -17,7 +17,8 @@ STONE = dict(x_mm=100, y_mm=100, length_mm=195, width_mm=95, angle_deg=0, height
 FRAME = plan2.BedFrame(np.zeros(3), np.eye(3), 0)
 
 
-def scan(stone, *, offset=(0, 0), yaw=0, height=0, present=True, occluded=False, camera_shift=0, name='observation'):
+def scan(stone, *, offset=(0, 0), yaw=0, height=0, present=True, occluded=False, camera_shift=0,
+         name='observation', ray_spacing=(2.5, 2.5)):
     k = np.array([[620., 0, 400], [0, 620., 300], [0, 0, 1]])
     d = np.zeros(4)
     rotation = np.diag([1., -1., -1.])
@@ -34,7 +35,7 @@ def scan(stone, *, offset=(0, 0), yaw=0, height=0, present=True, occluded=False,
         if occluded:
             inside &= np.abs(local[..., 0]) > 28
         gray[inside] += 80
-    ray = np.stack(np.meshgrid(np.arange(-185., 186., 2.5), np.arange(-185., 186., 2.5)), -1).reshape(-1, 2)
+    ray = np.stack(np.meshgrid(*(np.arange(-185., 186., step) for step in ray_spacing)), -1).reshape(-1, 2)
     ground = camera[:2] + ray * (478 / 400)
     top = camera[:2] + ray * ((400 - height) / 400)
     points = np.column_stack((ground, np.full(len(ray), -78.)))
@@ -156,6 +157,66 @@ def test_invalid_returns_cannot_fill_missing_depth_coverage():
     assert result['depth_samples_removed'] == len(missing.B)
 
 
+@pytest.mark.parametrize(('bias', 'reason'), [
+    ([3., 0., 0.], 'stationary image features shifted'),
+    ([0., 0., 4.], 'surrounding bedding moved'),
+])
+def test_stationary_scene_rejects_false_robot_pose_shift(bias, reason):
+    before = scan(STONE, present=False)
+    after = scan(STONE)
+    after = replace(after, B=after.B + bias, tool=after.tool + bias, tbc=after.tbc + bias)
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(after, 2, 1, 5)
+    assert result['status'] == 'inconclusive'
+    assert reason in result['reason']
+
+
+def test_small_real_viewpoint_change_keeps_normal_placement_verifiable():
+    before = scan(STONE, present=False)
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(scan(STONE, camera_shift=3), 2, 1, 5)
+    assert result['status'] == 'verified'
+
+
+@pytest.mark.parametrize('change', [{'offset': (2.25, 0)}, {'yaw': .5}, {'height': 5.1}])
+def test_near_tolerance_depth_estimates_remain_inconclusive(change):
+    before = scan(STONE, present=False)
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(scan(STONE, **change), 2, 1, 5)
+    assert result['status'] == 'inconclusive'
+    assert 'tolerance boundary' in result['reason']
+
+
+def test_nominal_depth_stays_verifiable_with_unequal_ray_spacing_and_spikes():
+    rng = np.random.default_rng(9)
+
+    def noisy(present):
+        view = scan(STONE, present=present, ray_spacing=(2.1, 2.6))
+        raw = view.B.copy()
+        ids = rng.choice(len(raw), len(raw) // 10, replace=False)
+        rays = raw[ids] - view.tbc
+        spikes = rng.uniform(100, 250, size=len(ids))
+        raw[ids] = view.tbc + rays * (1 + spikes[:, None] / rays[:, 2, None])
+        return replace(view, B=stack.clean_depth(raw), raw_B=raw)
+
+    before = noisy(False)
+    planner = plan2.Planner({}, (0, 0), Pose(*before.tool, before.q), stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target={'stone': 7}, slots=[(STONE, -78)])
+    result = planner.placement_reference(before).measure(noisy(True), 2, 1, 5)
+    assert result['status'] == 'verified'
+
+
+def test_unknown_strips_cannot_pass_the_slot_or_top_inspection():
+    before = scan(STONE, present=False)
+    after = scan(STONE)
+    a = replace(before, B=before.B[np.abs(before.B[:, 0] - 125) > 7.5])
+    b = replace(after, B=after.B[(np.abs(after.B[:, 0] - 125) > 7.5) | (after.B[:, 2] < -50)])
+    planner = plan2.Planner({}, (0, 0), Pose(*before.tool, before.q), stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target={'stone': 7}, slots=[(STONE, -78)])
+    with pytest.raises(ValueError, match='holes across the planned placement slot'):
+        planner.placement_reference(a)
+    result = planner.placement_reference(before).measure(b, 2, 1, 5)
+    assert result['status'] == 'inconclusive'
+    assert 'holes across the brick top' in result['reason']
+
+
 def test_inspection_rejects_mixed_handeye_calibrations():
     before = scan(STONE, present=False)
     after = scan(STONE)
@@ -205,7 +266,7 @@ def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatc
     planner = plan2.Planner({}, (0, 0), ref_pose, stack.SITE, 3, LAST_REAL_BOX,
                             frame=FRAME, target=initial, slots=[(STONE, -78)])
     reference = planner.placement_reference(before)
-    queue = iter(after_changes)
+    queue = iter(after_changes + (after_changes[-1:] if after_changes[-1].get('occluded') else []))
     issued = []
 
     def capture(*args):
@@ -248,6 +309,49 @@ def test_correction_regrips_latest_measured_brick_and_stops(tmp_path, monkeypatc
         assert target['pick'].z == pytest.approx(45)
         assert target['place'] == place
         assert target['guarded_descent_mm'] == initial['guarded_descent_mm']
+
+
+@pytest.mark.parametrize('entrypoint', [run2, run4])
+@pytest.mark.parametrize('capture_error', [False, True])
+def test_live_uses_fresh_seat_and_repeats_an_unclear_scan_without_moving(entrypoint, capture_error, tmp_path, monkeypatch):
+    before = scan(STONE, present=False)
+    before.B[:, 2] += 5
+    view = Pose(*before.tool, before.q)
+    place = Pose(100, 100, 62)
+    target = {'stone': 7, 'pick': Pose(-350, 100, -100), 'place': place,
+              'column': 0, 'layer': 0, 'carry_z': 250, 'guarded_descent_mm': 108}
+    planner = plan2.Planner({}, (0, 0), view, stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target=target, slots=[(STONE, -78)])
+    reference = planner.placement_reference(before)
+    motion, views, captures = [], [], []
+
+    def capture(_robot, _settings, _he, name, _directory):
+        captures.append(name)
+        if capture_error and len(captures) == 1:
+            raise RuntimeError('no frame from the wrist depth camera')
+        after = scan(STONE, height=5, occluded=len(captures) == 1)
+        after.B[after.B[:, 2] < -50, 2] += 5
+        return after
+
+    def execute(_robot, targets, **_kwargs):
+        motion.extend(targets)
+        return {'result': 'done'}
+
+    monkeypatch.setattr(entrypoint, 'stable_capture', capture)
+    monkeypatch.setattr(entrypoint, 'reviewed_move', lambda *args: views.append(args[1]))
+    monkeypatch.setattr(entrypoint.run, 'run', execute)
+    robot = SimpleNamespace(state=lambda: SimpleNamespace(ready_to_move=True))
+    report = {'views': []}
+    assert entrypoint.execute_placement(robot, planner, reference, view, {}, (2, 1, 5), tmp_path, report, lambda: None) == 0
+    assert [t['place'].z for t in motion] == [67]
+    assert target['place'].z == 62
+    assert views == [view]
+    assert captures == ['00_inspect', '00_inspect_repeat']
+    inspections = report['placement_attempts'][0]['inspection_captures']
+    assert [c['status'] for c in inspections] == ['inconclusive', 'verified']
+    if capture_error:
+        assert 'no frame from' in inspections[0]['reason']
+        assert 'scan' not in inspections[0]
 
 
 def test_run2_replays_same_view_without_robot(tmp_path, monkeypatch):
@@ -392,7 +496,9 @@ def test_run2_depth_checks_neighbor_overlap_before_pickup(edge_distance, empty):
             planner.placement_reference(before)
 
 
-def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monkeypatch):
+@pytest.mark.parametrize('source', ['auto', 'bed_view'])
+@pytest.mark.parametrize('new_obstacle', [False, True])
+def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monkeypatch, source, new_obstacle):
     positions = tmp_path / 'positions.json'
     positions.write_text('{"row_pick":{"x":0,"y":0,"z":0,"q":[1,0,0,0],"conf":[0,0,0,0]}}')
     calibration = tmp_path / 'calibration.json'
@@ -413,7 +519,7 @@ def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monk
         planner.frame = FRAME
         planner.slots = [(STONE, -78)]
         place_pose = Pose(100, 100, 62, observed_pose.q, observed_pose.conf)
-        planner.target = {'stone': 7, 'pick': Pose(10, 20, 30), 'place': place_pose}
+        planner.target = {'stone': 7, 'pick': Pose(10, 20, 30), 'place': place_pose, 'carry_z': 250}
         report['target'] = {'stone': 7}
         report['views'].append({'view': list(views[0])})
 
@@ -435,6 +541,8 @@ def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monk
         assert handeye == he
         if name.endswith('_before_place'):
             events.append('empty-slot depth')
+            if new_obstacle:
+                return replace(before, B=np.vstack((before.B, [[100, 149, 0]])))
             return before
         events.append('post-placement depth')
         return after
@@ -448,12 +556,16 @@ def test_run2_inspects_at_close_pose_with_the_session_calibration(tmp_path, monk
     monkeypatch.setattr(run2, 'reviewed_move', return_to_view)
     monkeypatch.setattr(run2, 'stable_capture', capture)
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: {})
-    monkeypatch.setattr(run2.run, 'workspace_box', lambda robot: {'z': [-1000, 1000]})
+    monkeypatch.setattr(run2.run, 'workspace_box', lambda robot: {axis: [-1000, 1000] for axis in 'xyz'})
     monkeypatch.setattr(run2.run, 'run', place)
-    assert run2.main(['--view', 'bed=bed_view', '--marker-xy', '0', '0', '--joint-mm', '3',
+    code = run2.main(['--view', 'bed=bed_view', '--marker-xy', '0', '0', '--joint-mm', '3',
                       '--positions', str(positions), '--handeye', str(calibration), '--output', str(tmp_path),
-                      '--live', '--execute', '--inspection-view', 'auto']) == 0
-    assert events == ['discovery depth', 'close empty-slot depth observation', 'empty-slot depth',
-                      'placement', 'return to depth inspection view', 'post-placement depth']
+                      '--live', '--execute', '--inspection-view', source])
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
-    assert report['inspection']['status'] == 'verified'
+    initial_events = ['discovery depth', 'close empty-slot depth observation', 'empty-slot depth']
+    if new_obstacle:
+        assert code == 2 and events == initial_events
+        assert 'slot_recheck_failed' in report
+    else:
+        assert code == 0 and events == initial_events + ['placement', 'return to depth inspection view', 'post-placement depth']
+        assert report['inspection']['status'] == 'verified'

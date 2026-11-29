@@ -238,7 +238,7 @@ def test_supervised_executor_records_motion_and_post_release_view(tmp_path, monk
                       '--view', 'overview=current', '--view', 'close=candidate', '--handeye', HANDEYE,
                       '--marker-xy', '0', '0', '--joint-mm', '3', '--positions', str(poses),
                       '--output', str(tmp_path)])
-    assert code == 2 and seen == ['overview', 'close', 'before_place', 'inspect']
+    assert code == 2 and seen == ['overview', 'close', 'before_place', 'inspect', 'inspect']
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
     assert report['motion_result'] == 'done'
     assert report['inspection_reference']['scan'] == '02_before_place.npz'

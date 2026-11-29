@@ -8,12 +8,15 @@ from functools import cached_property
 import cv2
 import numpy as np
 
-from . import pile_model, plan, stack
+from . import pile_model, placement_verify, plan, stack
 from .robot import Pose
 from .run import FIRST_TOUCH_ABOVE_PRESSED, SET_DOWN_SLOW_MM, Recipe, check_plan
 
 DEPTH_SUPPORT_MM = 7.0
 TOP_PLANE_TOLERANCE_MM = 4.0
+MAX_UNOBSERVED_RADIUS_MM = 7.0
+MAX_STATIONARY_XY_DRIFT_MM = 1.5
+MAX_STATIONARY_Z_DRIFT_MM = 2.5
 
 
 @dataclass
@@ -208,6 +211,18 @@ def placement_depth(scan, frame, stone_height):
     return local[keep], len(raw) - int(np.count_nonzero(keep))
 
 
+def footprint_covered(points, dims):
+    """Require a real sample near every part of the rectangle, including its edges."""
+    if not len(points):
+        return False
+    step = 2.0
+    size = np.ceil(dims / step).astype(int) + 1
+    gap = np.ones(tuple(size[::-1]), np.uint8)
+    x, y = np.clip(np.rint((points + dims / 2) / step).astype(int), 0, size - 1).T
+    gap[y, x] = 0
+    return cv2.distanceTransform(gap, cv2.DIST_L2, 5).max() * step <= MAX_UNOBSERVED_RADIUS_MM
+
+
 @dataclass
 class PlacementReference:
     scan: stack.Scan
@@ -218,6 +233,13 @@ class PlacementReference:
     @cached_property
     def bed_points(self):
         return placement_depth(self.scan, self.frame, self.stone['height_mm'])[0]
+
+    @cached_property
+    def image_reference(self):
+        try:
+            return placement_verify.prepare(self.scan, self.frame, self.stone, self.ground)
+        except (ValueError, cv2.error):
+            return None
 
     def standoff_mm(self):
         top = self.frame.to_base([self.stone['x_mm'], self.stone['y_mm'],
@@ -257,6 +279,34 @@ class PlacementReference:
         top_pc = (np.array([*xy, expected_z]) - camera_bed) @ bed_to_camera
         if top_pc[2] <= 0:
             return {**result, 'reason': 'slot is behind the reference camera'}
+
+        # The arm pose alone cannot catch a shifted camera or moving bed. Use
+        # the unchanged bedding and any reliable visual features as vetoes.
+        ring = np.all(np.abs(uv) <= dims / 2 + 90, axis=1) & np.any(np.abs(uv) > dims / 2 + 40, axis=1)
+        surround = local[ring & (np.abs(local[:, 2] - self.ground) <= 12)]
+        surround_pc = (surround - camera_bed) @ bed_to_camera
+        visible = surround_pc[:, 2] > 0
+        surround = surround[visible]
+        if len(surround) >= 60:
+            z0 = depth_at_rays(surround_pc[visible], before_pc, before_z, top_pc[2])
+            same_surface = np.abs(z0 - self.ground) <= 12
+            if np.count_nonzero(same_surface) >= 60 and np.min(np.ptp(surround[same_surface, :2], axis=0)) >= 45:
+                delta = surround[same_surface, 2] - z0[same_surface]
+                drift = float(np.median(delta))
+                if np.percentile(np.abs(delta - drift), 80) <= MAX_STATIONARY_Z_DRIFT_MM:
+                    result['stationary_height_change_mm'] = drift
+                    if abs(drift) > min(MAX_STATIONARY_Z_DRIFT_MM, height_mm):
+                        return {**result, 'reason': 'surrounding bedding moved in depth between captures'}
+        if self.image_reference is not None and scan.img is not None:
+            try:
+                drift = placement_verify.stationary_offset_mm(self.image_reference, scan)
+            except (ValueError, cv2.error):
+                drift = None
+            if drift is not None:
+                result['stationary_image_shift_mm'] = drift
+                if drift > min(MAX_STATIONARY_XY_DRIFT_MM, position_mm):
+                    return {**result, 'reason': 'stationary image features shifted between captures'}
+
         z0 = depth_at_rays(after_pc[front], before_pc, before_z, top_pc[2])
         top = after[after[:, 2] - z0 > stone['height_mm'] / 2]
         result['new_depth_points'] = len(top)
@@ -284,12 +334,12 @@ class PlacementReference:
             return {**result, 'reason': 'raised footprint is incomplete or matches more than one object'}
         center = np.array([x, y])
         aligned = (top[:, :2] - center) @ stone_axes(angle)
-        bins = np.clip(((aligned / measured_dims + .5) * [5, 3]).astype(int), [0, 0], [4, 2])
-        if np.min(np.bincount(bins[:, 0] * 3 + bins[:, 1], minlength=15)) < 2:
+        if not footprint_covered(aligned, measured_dims):
             return {**result, 'reason': 'depth coverage has holes across the brick top'}
         a = np.column_stack((aligned, np.ones(len(top))))
         u, v, z = np.linalg.lstsq(a, top[:, 2], rcond=None)[0]
-        if np.percentile(np.abs(top[:, 2] - a @ [u, v, z]), 95) > TOP_PLANE_TOLERANCE_MM:
+        plane_spread = float(np.percentile(np.abs(top[:, 2] - a @ [u, v, z]), 95))
+        if plane_spread > TOP_PLANE_TOLERANCE_MM:
             return {**result, 'reason': 'raised depth points do not form one reliable top plane'}
 
         offset = center - xy
@@ -297,8 +347,26 @@ class PlacementReference:
         height = float(z - expected_z)
         max_height = abs(height) + float(np.abs([u, v]) @ (dims / 2))
         position = float(np.linalg.norm(offset))
-        limits_met = position <= position_mm and abs(yaw) <= yaw_deg and max_height <= height_mm
-        return {**result, 'status': 'verified' if limits_met else 'out of tolerance',
+        # The sampled outline can move by half a sample or rotate by one
+        # sample across the long edge without the physical footprint changing.
+        points = np.ascontiguousarray(aligned, dtype=np.float32)
+        tree = cv2.flann_Index(points, {'algorithm': 1, 'trees': 1})
+        neighbors, _ = tree.knnSearch(points, 6, params={'checks': -1})
+        steps = np.abs(points[neighbors[:, 1:]] - points[:, None, :])
+        directions = (steps >= steps[:, :, ::-1]) & (steps > .001)
+        nearest = np.min(np.where(directions, steps, np.inf), axis=1)
+        finite_pitch = [np.median(axis[np.isfinite(axis)]) for axis in nearest.T if np.isfinite(axis).any()]
+        pitch = float(max(finite_pitch)) if finite_pitch else MAX_UNOBSERVED_RADIUS_MM
+        errors = np.array([position, abs(yaw), max_height])
+        limits = np.array([position_mm, yaw_deg, height_mm])
+        guard = np.array([max(.5, pitch / 2), math.degrees(math.atan2(pitch, length)), max(.5, plane_spread)])
+        if np.any(errors - guard > limits):
+            result['status'] = 'out of tolerance'
+        elif np.all(errors + guard <= limits):
+            result['status'] = 'verified'
+        else:
+            result['reason'] = 'placement is too close to a tolerance boundary for this depth resolution'
+        return {**result, 'measurement_guard': dict(position_mm=guard[0], yaw_deg=guard[1], height_mm=guard[2]),
                 'center_xy_bed_mm': center.tolist(), 'yaw_bed_deg': angle % 180,
                 'top_bed_mm': float(z), 'size_mm': measured_dims.tolist(),
                 'offset_xy_mm': offset.tolist(), 'position_error_mm': position,
@@ -576,19 +644,41 @@ class Planner:
         observed = surface(reference.bed_points, stone, self.joint)
         if observed is None or abs(observed - ground) > 12:
             raise ValueError('depth reference does not confirm the planned slot and its margin are empty')
+        points = reference.bed_points
+        dims = np.array([stone['length_mm'], stone['width_mm']])
+        axes = stone_axes(stone['angle_deg'])
+        center = [stone['x_mm'], stone['y_mm']]
+        uv = (points[:, :2] - center) @ axes
+        bedding = np.all(np.abs(uv) <= dims / 2, axis=1) & (np.abs(points[:, 2] - observed) <= 12)
+        if not footprint_covered(uv[bedding], dims):
+            raise ValueError('depth coverage has holes across the planned placement slot')
         # A neighbouring brick can overlap by just one visible depth sample.
         # Keep returns at plausible neighbouring brick heights near the edge.
         raw = raw_depth(scan)
         local = (raw[np.isfinite(raw).all(axis=1)] - self.frame.origin) @ self.frame.axes
         height = local[:, 2] - observed
         raised = local[(height > 12) & (height <= stone['height_mm'] + 12), :2]
-        edge_distance = np.abs((raised - [stone['x_mm'], stone['y_mm']]) @ stone_axes(stone['angle_deg']))
-        edge_distance -= np.array([stone['length_mm'], stone['width_mm']]) / 2
+        edge_distance = np.abs((raised - center) @ axes) - dims / 2
         at_edge = np.all(edge_distance <= self.joint, axis=1) & np.any(edge_distance >= -DEPTH_SUPPORT_MM, axis=1)
         if np.any(at_edge):
             raise ValueError('depth reference does not confirm the planned slot and its margin are empty')
         reference.ground = observed
         return reference
+
+    def seated_pose(self, reference):
+        _, ground = self.placement_slot()
+        shift = self.frame.axes[:, 2] * (reference.ground - ground)
+        return self.target['place'].moved(*map(float, shift))
+
+    def initial_placement_target(self, reference):
+        place = self.seated_pose(reference)
+        guarded_descent = self.target.get('guarded_descent_mm', 0)
+        carry_z = max(self.target['carry_z'], place.z + max(150, guarded_descent))
+        target = {**self.target, 'place': place, 'carry_z': carry_z}
+        problems = check_plan([target], self.box, Recipe())
+        if problems:
+            raise ValueError('; '.join(problems))
+        return target
 
     def correction_target(self, reference, scan, measurement):
         """Grasp the measured brick and put it back at the original seated pose."""
@@ -603,9 +693,7 @@ class Planner:
             direction = self.frame.axes[:, :2] @ stone_axes(angle)[:, 0]
             return math.degrees(math.atan2(direction[1], direction[0]))
 
-        _, ground = self.placement_slot()
-        shift = self.frame.axes[:, 2] * (reference.ground - ground)
-        place = self.target['place'].moved(*map(float, shift))
+        place = self.seated_pose(reference)
         relative = stack.quat_to_R(place.q) @ stack.quat_to_R(self.reference.q).T
         place_yaw = math.degrees(math.atan2(relative[1, 0], relative[0, 0]))
         yaw = (heading(measured_yaw) - heading(stone['angle_deg']) + 90) % 180 - 90

@@ -37,11 +37,18 @@ def stable_capture(robot, settings, handeye, name, directory):
     for pose in (before, after):
         drift = math.dist((pose.x, pose.y, pose.z), scan.tool)
         rotation = abs(float(np.dot(pose.q, scan.q))) / (np.linalg.norm(pose.q) * np.linalg.norm(scan.q))
-        if drift > 1 or rotation < math.cos(math.radians(0.5)):
+        if not math.isfinite(drift) or not math.isfinite(rotation) or drift > 1 or rotation < math.cos(math.radians(0.5)):
             raise ValueError('wrist moved during capture; discard observation')
     (directory / f'{name}.camera.json').write_text(json.dumps(
         {'camera': 'wrist', 'calibration': handeye, 'captured_at': time.time()}))
     return scan
+
+
+def require_observation_pose(scan, target, role):
+    xyz = [target.x, target.y, target.z]
+    alignment = abs(np.dot(target.q, scan.q)) / (np.linalg.norm(target.q) * np.linalg.norm(scan.q))
+    if not (math.dist(scan.tool, xyz) <= 2 and alignment >= math.cos(math.radians(.5))):
+        raise ValueError(f'{role} view did not reach its requested pose')
 
 
 def load_recording(path, handeye, wrist_only=False):
@@ -193,10 +200,7 @@ def acquire_live(view, planner, context, directory, index):
         reviewed_move(robot, target, planner.box, f'{role} observation', confirm=not bed_survey)
     scan = stable_capture(robot, planner.settings, handeye, name, directory)
     if source != 'current':
-        xyz = [target.x, target.y, target.z]
-        alignment = abs(np.dot(target.q, scan.q)) / (np.linalg.norm(target.q) * np.linalg.norm(scan.q))
-        if math.dist(scan.tool, xyz) > 2 or alignment < math.cos(math.radians(.5)):
-            raise ValueError(f'{role} view did not reach its requested pose')
+        require_observation_pose(scan, target, role)
     return scan
 
 
@@ -223,8 +227,12 @@ def choose_inspection_reference(planner, observations, source):
     return None
 
 
-def execute_placement(robot, planner, reference, view_pose, handeye, tolerances, directory, report, save):
-    target = planner.target
+def execute_placement(robot, planner, reference, view_pose, handeye, tolerances, directory, report, save,
+                      *, ask_user=None, move_to_view=None, capture=None):
+    ask_user = ask if ask_user is None else ask_user
+    move_to_view = reviewed_move if move_to_view is None else move_to_view
+    capture = stable_capture if capture is None else capture
+    target = planner.initial_placement_target(reference)
     attempts = report['placement_attempts'] = []
     for attempt in range(MAX_CORRECTION_RETRIES + 1):
         name = 'motion' if attempt == 0 else f'motion_retry_{attempt}'
@@ -237,20 +245,34 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
         if not robot.state().ready_to_move:
             raise RobotError('controller is not ready for placement')
         log = run.run(robot, [target], held_check=run.held_ask, raise_after=False,
-                      confirm=lambda message: ask(f"{prompt}. {message.removesuffix(' [y/N] ')}"),
+                      confirm=lambda message: ask_user(f"{prompt}. {message.removesuffix(' [y/N] ')}"),
                       log_path=directory / event['motion_log'])
         event['motion_result'] = report['motion_result'] = log['result']
+        if 'suction_left_on' in log:
+            event['suction_left_on'] = log['suction_left_on']
         if log['result'] != 'done':
             report['result'] = 'motion incomplete'
             return 130 if log['result'] == 'interrupted' else 2
 
         report['result'] = 'placed; awaiting depth inspection'
         save()
-        reviewed_move(robot, view_pose, planner.box, 'return to depth inspection view')
+        move_to_view(robot, view_pose, planner.box, 'return to depth inspection view')
         name = f"{len(report['views']):02d}_inspect" + (f'_retry_{attempt}' if attempt else '')
-        scan = stable_capture(robot, planner.settings, handeye, name, directory)
-        result = reference.measure(scan, *tolerances)
-        result['scan'] = f'{name}.npz'
+        captures = event['inspection_captures'] = []
+        for suffix in ('', '_repeat'):
+            frame_name = name + suffix
+            try:
+                scan = capture(robot, planner.settings, handeye, frame_name, directory)
+            except (OSError, RuntimeError, ValueError, cv2.error) as exc:
+                result = {'order': reference.stone['laying_order'], 'status': 'inconclusive',
+                          'reason': f'inspection capture failed: {exc}'}
+            else:
+                result = reference.measure(scan, *tolerances)
+                result['scan'] = f'{frame_name}.npz'
+            captures.append(result)
+            save()
+            if result['status'] != 'inconclusive':
+                break
         event['inspection'] = report['inspection'] = result
         report['result'] = 'depth inspection; ' + result['status']
         save()
@@ -532,21 +554,25 @@ def command(argv=None, planning_only=False):
                 raise RuntimeError('physical cycle declined or controller unavailable')
             source = a.inspection_view
             index = len(report['views'])
-            if source == 'auto':
-                target = close_inspection_pose(planner, he, a.inspection_height_mm)
-                reviewed_move(robot, target, planner.box, 'close empty-slot depth observation')
-                before = stable_capture(robot, settings, he, f'{index:02d}_before_place', directory)
-                try:
-                    selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
-                except ValueError:
-                    report['slot_recheck_failed'] = time.time()
-                    raise
-            else:
-                selected = choose_inspection_reference(planner, observations, source) if source != 'current' else None
-                if selected is None:
+            try:
+                target = None
+                if source == 'auto':
+                    target = close_inspection_pose(planner, he, a.inspection_height_mm)
+                elif source != 'current':
+                    selected = choose_inspection_reference(planner, observations, source)
+                    if selected is not None:
+                        _, target = selected
+                if target is None:
                     before = acquire_live(('before_place', source), planner, (robot, poses, he, None), directory, index)
-                    selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
-            reference, view_pose = selected
+                else:
+                    reviewed_move(robot, target, planner.box, 'close empty-slot depth observation')
+                    before = stable_capture(robot, settings, he, f'{index:02d}_before_place', directory)
+                    require_observation_pose(before, target, 'empty-slot')
+                reference = planner.placement_reference(before)
+                view_pose = Pose(*before.tool, before.q, robot.pose().conf)
+            except (ValueError, OSError, RuntimeError, cv2.error):
+                report['slot_recheck_failed'] = time.time()
+                raise
             report['inspection_reference'] = {'scan': f'{reference.scan.name}.npz', 'tool_pose': asdict(view_pose),
                                               'bedding_height_mm': reference.ground,
                                               'camera_standoff_mm': reference.standoff_mm()}
