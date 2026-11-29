@@ -19,7 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import plan, plan2, run, stack
+from . import held_paver, plan, plan2, run, stack
 from .bed_survey import BedSurvey
 from .config import POSITIONS, REPO, RUNS
 from .robot import Pose, RobotError, connect
@@ -210,6 +210,8 @@ MAX_CORRECTION_RETRIES = 3
 MAX_DESCENT_RETRIES = 3
 MAX_ALIGNMENT_SHIFT_MM = 30.0
 MAX_ALIGNMENT_TURN_DEG = 15.0
+MAX_ALIGNMENT_TILT_DEG = 8.0
+MAX_ALIGNMENT_HEIGHT_MM = 10.0
 INSPECTION_HEIGHT_MM = 400.0  # optical centre to the expected brick top along the bed normal
 
 
@@ -232,62 +234,141 @@ def choose_inspection_reference(planner, observations, source):
     return None
 
 
-def held_alignment(scan, stone, expected_top, heading):
-    """Measure a flat, fully visible held brick in robot-base XY."""
-    size = np.array([stone['length_mm'], stone['width_mm']])
-    within_reach = np.linalg.norm(scan.B[:, :2] - expected_top[:2], axis=1) <= np.linalg.norm(size) / 2 + 40
-    face = scan.B[within_reach & (np.abs(scan.B[:, 2] - expected_top[2]) <= 10)]
-    if len(face) < 60 or np.ptp(face[:, 2]) > 5:
-        return None
-    center, (length, width), angle = cv2.minAreaRect(face[:, :2].astype(np.float32))
-    if width > length:
-        length, width, angle = width, length, angle + 90
-    measured_size = np.array([length, width])
-    if np.any(np.abs(measured_size - size) > 3):
-        return None
-    local = (face[:, :2] - center) @ plan2.stone_axes(angle)
-    if not plan2.footprint_covered(local, measured_size):
-        return None
-    symmetry = 90 if abs(size[0] - size[1]) <= 5 else 180
-    yaw_error = (angle - heading + symmetry / 2) % symmetry - symmetry / 2
-    return [*(np.asarray(center) - expected_top[:2]), yaw_error]
-
-
-def realigned_seat(original, seat, tool, nominal_xy, error):
-    dx, dy, yaw_error = error
-    if not all(map(math.isfinite, error)) or math.hypot(dx, dy) > MAX_ALIGNMENT_SHIFT_MM:
-        raise ValueError('held brick centre offset is invalid or exceeds 30 mm')
-    if abs(yaw_error) > MAX_ALIGNMENT_TURN_DEG:
-        raise ValueError('held brick angle offset exceeds 15 degrees')
-    brick_from_tool = np.asarray(nominal_xy) + [dx - tool.x, dy - tool.y]
-    x, y = nominal_xy - stack.rz(-yaw_error, brick_from_tool)
-    if math.hypot(x - original.x, y - original.y) > MAX_ALIGNMENT_SHIFT_MM:
-        raise ValueError('realigned flange would move more than 30 mm from its original target')
-    q = stack.turn_z(tool.q, -yaw_error)
-    alignment = abs(float(np.dot(q, original.q)))
-    if alignment < math.cos(math.radians(MAX_ALIGNMENT_TURN_DEG / 2)):
-        raise ValueError('realigned flange would turn more than 15 degrees from its original target')
-    if math.hypot(x - seat.x, y - seat.y) < .5 and abs(yaw_error) < .3:
-        raise ValueError('no meaningful alignment correction was measured')
-    return Pose(float(x), float(y), seat.z, q, seat.conf)
-
-
-def require_recovery_pose(actual, target, purpose):
+def require_recovery_pose(actual, target, purpose, *, position_mm=2., rotation_deg=1.):
     distance = math.dist((actual.x, actual.y, actual.z), (target.x, target.y, target.z))
     rotation = abs(float(np.dot(actual.q, target.q))) / (np.linalg.norm(actual.q) * np.linalg.norm(target.q))
-    if not (distance <= 2 and rotation >= math.cos(math.radians(.5))):
+    if not (distance <= position_mm and rotation >= math.cos(math.radians(rotation_deg / 2))):
         raise RobotError(f'{purpose}: tool is outside the expected pose')
 
 
-def retry_held_descent(robot, planner, reference, handeye, directory, target, error, event, report, save,
-                       *, seating_declined=False):
-    """Recover a confirmed obstruction without starting another pickup."""
-    original = seat = target['place']
-    descent = target['guarded_descent_mm']
+def inspect_held_paver(robot, planner, handeye, wide, directory, name, hover, top, axes, size):
+    """Read a fresh wrist view, falling back to a calibrated fixed view if available."""
+    here = robot.pose()
+    require_recovery_pose(here, hover, 'held paver inspection', position_mm=.5, rotation_deg=.25)
+    errors = []
+    for source in ('wrist', 'wide') if wide else ('wrist',):
+        capture_name = name if source == 'wrist' else name + '_wide'
+        try:
+            if source == 'wrist':
+                scan = stable_capture(robot, planner.settings, handeye, capture_name, directory)
+                require_recovery_pose(Pose(*scan.tool, scan.q), here, 'held wrist capture',
+                                      position_mm=.5, rotation_deg=.25)
+            else:
+                scan = wide_capture(wide, capture_name, directory)
+            face = held_paver.measure(scan.B, top, axes, size)
+        except (KeyError, ValueError, RuntimeError, OSError, cv2.error) as exc:
+            errors.append(f'{source}: {exc}')
+            continue
+        require_recovery_pose(robot.pose(), here, 'held depth capture', position_mm=.5, rotation_deg=.25)
+        return face, here, scan, {'source': source, 'scan': f'{capture_name}.npz'}
+    raise ValueError('cannot verify held paver pose from depth (' + ', '.join(errors) + ')')
+
+
+def held_slot_geometry(planner, reference):
     stone = reference.stone
-    top = planner.frame.to_base([stone['x_mm'], stone['y_mm'], reference.ground + stone['height_mm']])
-    direction = planner.frame.axes[:, :2] @ plan2.stone_axes(stone['angle_deg'])[:, 0]
-    heading = math.degrees(math.atan2(direction[1], direction[0]))
+    bed = planner.frame
+    top = bed.to_base([stone['x_mm'], stone['y_mm'], reference.ground + stone['height_mm']])
+    axes = np.column_stack((bed.axes[:, :2] @ plan2.stone_axes(stone['angle_deg']), bed.axes[:, 2]))
+    return top, axes, np.array([stone['length_mm'], stone['width_mm']])
+
+
+def require_held_camera_view(planner, reference, handeye, wide):
+    """Check that each planned stop has a camera with a view before picking up the paver."""
+    top, axes, size = held_slot_geometry(planner, reference)
+    target = planner.target
+    seat = target['place']
+    tool_axes = stack.quat_to_R(seat.q)
+    wrist = handeye['T_tool0_cam']
+    wrist_axes = tool_axes @ np.asarray(wrist['R'])
+    wrist_at_seat = np.array([seat.x, seat.y, seat.z]) + tool_axes @ (1000 * np.asarray(wrist['t_m']))
+    if held_paver.outline_in_view(top, axes, size, wrist_at_seat, wrist_axes, handeye['lens_fisheye']):
+        return
+    if wide:
+        config = json.loads(wide.read_text())
+        fixed = config['T_base_cam']
+        camera = 1000 * np.asarray(fixed['t_m'])
+        camera_axes = np.asarray(fixed['R'])
+        offsets = (target['carry_z'] - seat.z, target['guarded_descent_mm'])
+        if all(held_paver.outline_in_view(top + [0., 0., dz], axes, size, camera, camera_axes, config['lens_fisheye'])
+               for dz in offsets):
+            return
+    raise ValueError('planned held-paver outline is outside the camera view at carry or approach height; '
+                     'use a calibrated fixed depth view of both heights with --wide-calibration')
+
+
+def align_held_paver(robot, planner, reference, handeye, wide, directory, name, target, seat, record, save,
+                    *, after_contact=False, verify_only=False):
+    stone = reference.stone
+    height = stone['height_mm']
+    bed = planner.frame
+    seat_top, axes, size = held_slot_geometry(planner, reference)
+    original, carry_z = target['place'], target['carry_z']
+    observation_z = seat.z + target['guarded_descent_mm'] if verify_only else carry_z
+    corner_tolerance = min(.75, max(.35, planner.joint / 2))
+
+    def inspect(current_seat, suffix):
+        dz = observation_z - current_seat.z
+        hover = current_seat.moved(dz=dz)
+        expected = seat_top + [0., 0., dz]
+        face, tool, scan, entry = inspect_held_paver(robot, planner, handeye, wide, directory,
+                                                     name + suffix, hover, expected, axes, size)
+        fit = held_paver.alignment(face, expected, axes, size, height)
+        record.setdefault('held_alignment', []).append({**entry, **fit, 'corner_tolerance_mm': corner_tolerance})
+        save()
+        if np.any(face.size_mm > size + 2 * corner_tolerance):
+            raise ValueError('held paver is too large for the verified slot clearance')
+        if after_contact:
+            local = (plan2.raw_depth(scan) - bed.origin) @ bed.axes
+            uv = (local[:, :2] - [stone['x_mm'], stone['y_mm']]) @ plan2.stone_axes(stone['angle_deg'])
+            inside = np.all(np.abs(uv) <= size / 2 + planner.joint, axis=1)
+            raised = local[:, 2] > reference.ground + 12
+            below_held = local[:, 2] < (expected - bed.origin) @ bed.axes[:, 2] - height - 32
+            if np.any(inside & raised & below_held):
+                raise ValueError('fresh depth shows an obstruction in the target slot or its margin')
+        return face, tool, fit
+
+    def fits(fit):
+        return fit['xy_corner_error_mm'] <= corner_tolerance and fit['height_error_mm'] <= 1.5
+
+    face, tool, fit = inspect(seat, '')
+    if fits(fit):
+        if after_contact and not verify_only:
+            raise ValueError('no meaningful held paver alignment correction was measured after contact')
+        return seat
+    if verify_only:
+        raise ValueError('held paver moved out of alignment at the guarded approach')
+    if fit['tilt_deg'] > MAX_ALIGNMENT_TILT_DEG:
+        raise ValueError(f"held paver tilt {fit['tilt_deg']:.1f} deg exceeds the 8 degree correction limit")
+
+    adjusted = held_paver.corrected_seat(face, tool, seat_top, axes)
+    if math.hypot(adjusted.x - original.x, adjusted.y - original.y) > MAX_ALIGNMENT_SHIFT_MM:
+        raise ValueError('realigned flange would move more than 30 mm from the original target')
+    if abs(adjusted.z - original.z) > MAX_ALIGNMENT_HEIGHT_MM:
+        raise ValueError('realigned flange would change seat height by more than 10 mm')
+    if abs(float(np.dot(adjusted.q, original.q))) < math.cos(math.radians(MAX_ALIGNMENT_TURN_DEG / 2)):
+        raise ValueError('realigned flange would turn more than 15 degrees from the original target')
+    problems = run.check_plan([{**target, 'place': adjusted}], planner.box, run.Recipe())
+    if problems:
+        raise ValueError(', '.join(problems))
+
+    print(f"Held paver tilt {fit['tilt_deg']:.2f} deg, maximum XY corner error {fit['xy_corner_error_mm']:.2f} mm.")
+    if not ask('Confirm suction is steady and the corrected wrist pose and full path are clear. Align at carry height?'):
+        raise run.Stopped('held paver alignment declined')
+    require_recovery_pose(robot.pose(), tool, 'held paver alignment confirmation', position_mm=.5, rotation_deg=.25)
+    reviewed_move(robot, adjusted.moved(dz=carry_z - adjusted.z), planner.box, 'held paver realignment',
+                  confirm=False, speed=10)
+    _, _, verified = inspect(adjusted, '_verified')
+    if not fits(verified):
+        raise ValueError('held paver is still misaligned after correction')
+    record['place'] = asdict(adjusted)
+    save()
+    return adjusted
+
+
+def retry_held_descent(robot, planner, reference, handeye, directory, target, error, event, report, save,
+                       *, seat, wide=None, seating_declined=False):
+    """Recover a confirmed obstruction without starting another pickup."""
+    descent = target['guarded_descent_mm']
     retries = event['descent_retries'] = []
     for index in range(MAX_DESCENT_RETRIES):
         here = robot.pose()
@@ -311,51 +392,15 @@ def retry_held_descent(robot, planner, reference, handeye, directory, target, er
         lift = here.moved(dz=target['carry_z'] - here.z)
         reviewed_move(robot, lift, planner.box, 'vertical lift with held brick', confirm=False, speed=10)
         name = f"held_alignment_{event['attempt']}_{index + 1}"
-        scan = stable_capture(robot, planner.settings, handeye, name, directory)
-        scan_pose = Pose(*scan.tool, scan.q, lift.conf)
-        require_recovery_pose(scan_pose, lift, 'held alignment')
-        if len(scan.B) < 60 or not np.isfinite(scan.B).all():
-            raise ValueError('no valid fresh depth for the held-brick recovery')
-        retry['scan'] = f'{name}.npz'
-        raised_top = top + [0, 0, scan_pose.z - seat.z]
-
-        # Look for a newly visible obstruction below the carried brick.
-        points = plan2.raw_depth(scan)
-        local = (points - planner.frame.origin) @ planner.frame.axes
-        uv = (local[:, :2] - [stone['x_mm'], stone['y_mm']]) @ plan2.stone_axes(stone['angle_deg'])
-        inside = np.all(np.abs(uv) <= np.array([stone['length_mm'], stone['width_mm']]) / 2 + planner.joint, axis=1)
-        below_held = points[:, 2] < raised_top[2] - stone['height_mm'] - 12
-        if np.any(inside & below_held & (local[:, 2] > reference.ground + 12)):
-            raise ValueError('fresh depth shows an obstruction in the target slot or its margin')
-
-        alignment = held_alignment(scan, stone, raised_top, heading)
-        source = 'depth'
-        if alignment is None:
-            source = 'operator'
-            print('The wrist view could not measure the entire held brick.')
-            values = input('Enter measured brick centre minus slot centre (base dx dy in mm) '
-                           'and brick yaw minus slot yaw (degrees about base +Z), or blank to stop: ').split()
-            if not values:
-                raise run.Stopped('no measured held-brick alignment supplied')
-            if len(values) != 3:
-                raise ValueError('alignment requires three measured values: base dx dy yaw')
-            alignment = list(map(float, values))
-        adjusted = realigned_seat(original, seat, scan_pose, top[:2], alignment)
-        retry.update(alignment_source=source, brick_error=list(map(float, alignment)), place=asdict(adjusted))
-        save()
-        print(f'Realigned flange target: ({adjusted.x:.1f}, {adjusted.y:.1f}, {adjusted.z:.1f}), '
-              f'yaw change {-alignment[2]:+.1f} deg.')
-        if not ask('Confirm the brick is held and the corrected pose, joint gaps and full clearance are safe. Align above slot?'):
-            raise run.Stopped('corrected target declined')
-        aligned = adjusted.moved(dz=lift.z - adjusted.z)
-        reviewed_move(robot, aligned, planner.box, 'held brick realignment at clearance', confirm=False, speed=10)
-        require_recovery_pose(robot.pose(), aligned, 'realigned hover')
-        seat = adjusted
+        seat = align_held_paver(robot, planner, reference, handeye, wide, directory, name, target, seat,
+                                retry, save, after_contact=True)
         descent_confirmed = release_confirmed = False
         seating_declined = False
 
         def confirm_lower():
             nonlocal descent_confirmed
+            align_held_paver(robot, planner, reference, handeye, wide, directory, name + '_at_approach',
+                             target, seat, retry, save, verify_only=True)
             descent_confirmed = ask('Brick level and aligned over a clear slot? Retry slow lower?')
             if not descent_confirmed:
                 raise run.Stopped('retry descent declined')
@@ -387,7 +432,8 @@ def retry_held_descent(robot, planner, reference, handeye, directory, target, er
     raise RobotError('blocked descent retry limit reached')
 
 
-def execute_placement(robot, planner, reference, view_pose, handeye, tolerances, directory, report, save):
+def execute_placement(robot, planner, reference, view_pose, handeye, tolerances, directory, report, save,
+                      *, wide=None):
     target = planner.target
     attempts = report['placement_attempts'] = []
     for attempt in range(MAX_CORRECTION_RETRIES + 1):
@@ -400,9 +446,24 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
         prompt = 'Initial placement' if attempt == 0 else f'Correction {attempt}/{MAX_CORRECTION_RETRIES}'
         if not robot.state().ready_to_move:
             raise RobotError('controller is not ready for placement')
+        seat = target['place']
+
+        def inspect_placement(planned_seat, *, verify_only=False):
+            nonlocal seat
+            phase = 'at_approach' if verify_only else 'before_descent'
+            try:
+                seat = align_held_paver(robot, planner, reference, handeye, wide, directory,
+                                       f'held_alignment_{attempt + 1}_{phase}', target, planned_seat, event, save,
+                                       verify_only=verify_only)
+            except (ValueError, RuntimeError, OSError, EOFError, cv2.error) as exc:
+                event['held_alignment_error'] = str(exc)
+                raise run.Stopped(str(exc)) from exc
+            return seat
+
         log = run.run(robot, [target], held_check=run.held_ask, raise_after=False,
                       confirm=lambda message: ask(f"{prompt}. {message.removesuffix(' [y/N] ')}"),
-                      log_path=directory / event['motion_log'])
+                      log_path=directory / event['motion_log'], prepare_placement=inspect_placement,
+                      verify_descent=lambda pose: inspect_placement(pose, verify_only=True))
         event['motion_result'] = report['motion_result'] = log['result']
         record = next(iter(log.get('stones', [])), {})
         blocked = log['result'] == 'robot error' and 'seating' not in record
@@ -411,7 +472,8 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
             event['suction_left_on'] = True
             try:
                 retry_held_descent(robot, planner, reference, handeye, directory, target,
-                                   log['error'], event, report, save, seating_declined=seating_declined)
+                                   log['error'], event, report, save, seat=seat, wide=wide,
+                                   seating_declined=seating_declined)
             except (ValueError, RuntimeError, OSError, EOFError, cv2.error) as exc:
                 report.update(result='descent recovery stopped', error=str(exc))
                 save()
@@ -419,7 +481,12 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
                 return 2
             event['motion_result'] = report['motion_result'] = 'done'
         elif log['result'] != 'done':
-            report['result'] = 'motion incomplete'
+            if 'held_alignment_error' in event:
+                report.update(result='held alignment stopped', error=event['held_alignment_error'])
+                event['suction_left_on'] = bool(log.get('suction_left_on'))
+            else:
+                report['result'] = 'motion incomplete'
+            save()
             return 130 if log['result'] == 'interrupted' else 2
 
         report['result'] = 'placed; awaiting depth inspection'
@@ -584,7 +651,8 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--positions', type=Path, default=POSITIONS)
     parser.add_argument('--handeye', type=Path, help='wrist calibration JSON; use the newly solved file for this session')
     parser.add_argument('--wide-calibration', type=Path,
-                        help='fixed camera JSON: T_base_cam (R, t_m), lens_fisheye, rgb_lens_info, camera_ip, port_2d, port_3d')
+                        help='fixed overview/held-paver camera: T_base_cam (R, t_m), lens_fisheye, '
+                             'rgb_lens_info, camera_ip, port_2d, port_3d')
     parser.add_argument('--bed-survey-goal', choices=('session', 'slot', 'map'), default='session',
                         help='automatic discovery: survey and reuse the bed, focus on one slot, or map only')
     parser.add_argument('--bed-coverage', type=float, default=.90,
@@ -594,7 +662,7 @@ def command(argv=None, planning_only=False):
     if not planning_only:
         parser.add_argument('--live', action='store_true', help='capture live views; generated bed survey moves run automatically')
         parser.add_argument('--execute', action='store_true',
-                            help='supervised live placement with held-brick realignment and depth-guided corrections')
+                            help='supervised live placement with depth-verified 3D alignment of the held paver')
         parser.add_argument('--inspection-view', default='auto',
                             help='auto aims a close wrist view over the slot; or select a taught pose or current')
         parser.add_argument('--inspection-height-mm', type=float, default=INSPECTION_HEIGHT_MM,
@@ -730,11 +798,13 @@ def command(argv=None, planning_only=False):
                     before = acquire_live(('before_place', source), planner, (robot, poses, he, None), directory, index)
                     selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
             reference, view_pose = selected
+            require_held_camera_view(planner, reference, he, a.wide_calibration)
             report['inspection_reference'] = {'scan': f'{reference.scan.name}.npz', 'tool_pose': asdict(view_pose),
                                               'bedding_height_mm': reference.ground,
                                               'camera_standoff_mm': reference.standoff_mm()}
             save()
-            return execute_placement(robot, planner, reference, view_pose, he, tolerances, directory, report, save)
+            return execute_placement(robot, planner, reference, view_pose, he, tolerances, directory, report, save,
+                                     wide=a.wide_calibration)
         if a.inspection_scan:
             after = load_recording(a.inspection_scan, handeye_path, wrist_only=True)
             if a.before_inspection_scan:
