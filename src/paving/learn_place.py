@@ -174,7 +174,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fit", help="fit the bed from the taught slots, check camera photos, predict untaught slots")
     f.add_argument("--positions", type=Path, default=POSITIONS)
-    f.add_argument("--plan", type=Path, default=REPO / "vlad" / "paving_plan.json")
+    f.add_argument("--plan", type=Path, default=REPO / "plan" / "paving_plan.json")
     f.add_argument("--predict", default="", help="plan laying orders to predict, e.g. 147,149,150")
     f.add_argument("--no-camera", action="store_true", help="skip measuring the 'after' photos")
     a = ap.parse_args(argv)

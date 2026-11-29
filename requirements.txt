@@ -1,0 +1,5 @@
+# simulator, fake robot, tests
+numpy
+requests
+opencv-python
+pytest

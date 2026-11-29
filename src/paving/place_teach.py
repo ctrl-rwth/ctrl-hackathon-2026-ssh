@@ -26,7 +26,7 @@ from . import learn_place
 from .robot import Pose, RobotError
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN_JSON = ROOT / "vlad" / "paving_plan.json"
+PLAN_JSON = ROOT / "plan" / "paving_plan.json"
 SEATED_TOL_MM = 2.0
 AUTO_SHIFT_TOL_MM = 3.0
 PRESS_TRIES = 3            # presses before the operator is asked

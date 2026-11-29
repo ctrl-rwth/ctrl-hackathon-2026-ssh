@@ -18,7 +18,7 @@ The shared entry point is `python3 scripts/paving.py` from the root. Use `row ..
 Analyze a bed photo registered to the same plan, then pass its result JSON to the planner:
 
 ```sh
-python3 scripts/paving.py plan --plan vlad/paving_plan.json lay row_pick \
+python3 scripts/paving.py plan --plan plan/paving_plan.json lay row_pick \
   --bed-observation path/to/bed-result.json --dry-run
 ```
 
@@ -26,10 +26,9 @@ The planner chooses the first observed empty slot that shares an edge with an ob
 
 ## First milestone
 
-With the Husky parked, verify a repeatable pickup, placement and release on the real bed with taught poses. The on-site operator confirms whether the stone is held and starts physical tests. Use the package’s offline tests for controller protocol and planning checks. [Test record](../johan/paving/calibration/grasp.json)
+With the Husky parked, verify a repeatable pickup, placement and release on the real bed with taught poses. The on-site operator confirms whether the stone is held and starts physical tests. Use the package’s offline tests for controller protocol and planning checks. [Test record](../calibration/grasp.json)
 
 ## Controller setup
 
-Use a full repo checkout in WSL or on the computer connected to the controller. The `status` subcommand reads the controller state without moving it. The existing controller setup actions are available as `setup install`, `setup start`, and `setup leave`. The installer loads the RAPID file from this directory. Follow the on-site handover procedure for the workspace settings and program pointer. [Hardware checklist](../johan/paving/docs/2026-11-28-robot-slot-checklist.md)
+Use a full repo checkout in WSL or on the computer connected to the controller. The `status` subcommand reads the controller state without moving it. The existing controller setup actions are available as `setup install`, `setup start`, and `setup leave`. The installer loads the RAPID file from this directory. Follow the on-site handover procedure for the workspace settings and program pointer.
 
-The older commands in `johan/paving/scripts/` delegate to the shared code in a full checkout and keep their original local data paths. Use a full checkout on the laptop to run this version. The existing standalone copy is a separate deployment.

@@ -11,7 +11,7 @@ from src.paving.robot import Pose, RobotError, fake
 
 
 def test_demo_front_preserves_the_entry_for_144():
-    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'vlad/paving_plan.json')
+    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'plan/paving_plan.json')
     planner = run5.Planner(layout, (0, 0), Pose(0, 0, 0), stack.SITE, 1, {}, slot_policy='easy')
     planner.bed_evidence = {s['laying_order']: ('filled', 0) if s['already_laid'] else ('empty', -78)
                             for s in layout['stones']}
@@ -282,7 +282,7 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
 
 @pytest.mark.parametrize('order', [147, 157])
 def test_camera_seat_follows_measured_bed_frame(order):
-    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'vlad/paving_plan.json')
+    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'plan/paving_plan.json')
     box = {axis: (-3000., 3000.) for axis in 'xyz'}
     planner = run5.CameraPlanner(layout, (0, 0), Pose(0., 0., 0.), stack.SITE, 1., box,
                                  orders=(order,), slot_policy='easy')

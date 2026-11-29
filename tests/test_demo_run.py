@@ -1,4 +1,4 @@
-"""Dry run of the whole demo (johan/paving/scripts/row.sh demo) through the real command line, on a fake arm that
+"""Dry run of the whole demo (scripts/robot/row.sh demo) through the real command line, on a fake arm that
 behaves like the GoFa after a contact: ABB stops the program and nothing moves until it is restarted.
 
 The slot list and the open sides are read from row.sh itself, so this checks the run that is started at the robot.
@@ -16,8 +16,8 @@ from src.paving.robot import fake
 from src.paving.robot.base import Pose, RobotError, RobotState
 
 ROOT = Path(__file__).resolve().parents[1]
-ROW_SH = ROOT / "johan/paving/scripts/row.sh"
-PLAN = json.loads((ROOT / "vlad/paving_plan.json").read_text())
+ROW_SH = ROOT / "scripts/robot/row.sh"
+PLAN = json.loads((ROOT / "plan/paving_plan.json").read_text())
 STONES = {s["laying_order"]: s for s in PLAN["stones"] if "laying_order" in s}
 Q_UPRIGHT, CONF_UPRIGHT = (0.5203, 0.4983, -0.4889, -0.4919), (-1, -1, -1, 0)     # taught plan_145
 Q_LYING, CONF_LYING = (0.0112, -0.0123, 0.6924, 0.7213), (-1, 0, -1, 0)           # taught plan_148

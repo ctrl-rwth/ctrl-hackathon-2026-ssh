@@ -65,3 +65,27 @@ Thumbs.db
 
 # --- Agent-written docs: local only (we work on the shared host) ---
 docs/ai/
+
+# --- Final submission (29 Nov): the repo holds only what runs the project ---
+# taught poses and site settings of the hackathon site are needed to run the commands from a clone
+!data/site/
+data/site/*
+!data/site/positions.json
+!data/site/stack.json
+# test fixtures are small recorded scans
+!tests/data/**/*.npz
+# personal experiment folders, team infrastructure and agent tooling stay local
+johan/
+nick/
+vlad/
+dongyoon/
+minseon/
+infra/
+.ai/
+.claude/
+.codex/
+AGENTS.md
+CLAUDE.md
+tests/test_run5_slot_test.py
+# working notes of the hackathon (challenge brief, research, run notes) stay local
+docs/

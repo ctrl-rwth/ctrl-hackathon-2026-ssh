@@ -21,8 +21,7 @@ match - the model on the close view:
   distance to the candidate region. Of the two wrist turns (cup row along the long side, 0 / 180 deg) it returns the one
   with the lower surface under the camera, so the camera housing sits over the free side.
 
-Validated offline on the 28 Nov wrist pile shots (vlad/block_detection/depth_first_pick.py is the stand-alone version
-with drawings). Not yet run on the robot.
+Validated offline on the 28 Nov wrist pile shots. Not yet run on the robot.
 """
 from __future__ import annotations
 

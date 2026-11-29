@@ -29,7 +29,7 @@ from .config import DATA, REPO, WRIST_SAVED_NAMES
 from .robot import connect
 
 CAPTURES = DATA / "captures"
-HANDEYE_CANDIDATES = [DATA / "site" / "handeye.json", REPO / "johan/paving/calibration/handeye.json"]
+HANDEYE_CANDIDATES = [DATA / "site" / "handeye.json", REPO / "calibration/handeye.json"]
 
 
 def robot_snapshot(robot) -> dict:

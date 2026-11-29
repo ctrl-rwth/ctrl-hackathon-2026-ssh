@@ -364,7 +364,7 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--pile-view', default='stack_view_high',
                         help='rough taught pile overview for automatic live discovery at this parking')
     parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
-    parser.add_argument('--plan', type=Path, default=REPO / 'vlad' / 'paving_plan.json')
+    parser.add_argument('--plan', type=Path, default=REPO / 'plan' / 'paving_plan.json')
     parser.add_argument('--positions', type=Path, default=POSITIONS)
     parser.add_argument('--handeye', type=Path, help='wrist calibration JSON; use the newly solved file for this session')
     parser.add_argument('--wide-calibration', type=Path,

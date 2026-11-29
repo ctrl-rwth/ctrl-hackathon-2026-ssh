@@ -1,63 +1,76 @@
 # Paving the Way
 
-CTRL Construction Robotics Hackathon project for Schlun Bau. The team uses an ABB GoFa on a Clearpath Husky to lay paving stones from a digital plan. [Challenge brief and deliverables](docs/challenge.md)
+A robot that lays paving stones from a digital plan. Built by team **ctrl team ssh** at the CTRL Construction Robotics Hackathon in Aachen (27–29 November 2026) for Schlun Bau's challenge "Paving the Way".
 
-**[Watch the demo video](https://huggingface.co/datasets/ctrl-team-ssh/paving/blob/main/demo.mp4)** of the robot laying stones on 29 Nov.
+An ABB GoFa on a parked Clearpath Husky picks concrete pavers (195 × 95 × 78 mm) from a pile with a two-cup vacuum gripper and sets them into the slots of a herringbone plan. A wrist camera (ifm O3R, 2D + depth) chooses each stone. The operator's hand corrections are saved and reused.
 
-## Run the project
+## How it works
 
-Run these commands from the repository root. The Python simulator needs NumPy. The controller client needs Requests.
+1. **Look.** The arm takes an overview photo of the pile with depth, then up to four close looks.
+2. **Choose a stone.** Grounding DINO and SAM 2 outline the stones. A stone is refused if the suction cups do not fit, its top is not flat, or the camera housing or the robot's wrist would land on a higher stone. If every stone in view is blocked, the camera looks again at the higher stones and takes those first.
+3. **Pick.** Press down slowly, suction on, lift, check that the stone is held.
+4. **Carry.** Straight up, then turn about the base, so a held stone never passes low over laid ones.
+5. **Place.** Slots with free sides go in with a guarded slide toward the laid neighbours. Slots closed in between stones go straight down. The suction switches off only when the stone is seated. A stone that touches on the way down is pressed again up to three times, each time shifted 2 mm away from the contact; if it still does not go in, the robot carries it back to the pile and goes on with the next slot, so the open slot stays visible for fitting by hand.
+6. **Learn from the operator.** If a set-down touches something, the stone stays on the gripper, the operator seats it by hand, and that pose is saved as the slot. The same idea corrects the grip: `learn-grip` turns a hand correction into the gripper offset.
+
+Python talks to the controller over ABB Robot Web Services. The controller runs one small RAPID program, [PavingServer.mod](src/rapid/PavingServer.mod), that executes one move at a time and reports back.
+
+## Run it
+
+Without a robot:
 
 ```sh
+pip install -r requirements.txt
 python3 scripts/paving.py --help
-ROBOT_SIM_SPEED=0 python3 scripts/paving.py sim-demo
+ROBOT_SIM_SPEED=0 python3 scripts/paving.py sim-demo     # simulated GoFa lays a few stones
 python3 scripts/paving.py status --fake
-python3 scripts/paving.py positions list
-python3 scripts/paving.py row row_pick row_place --dry-run
+python3 -m pytest tests                                    # offline tests
+
+# the pick-and-place loop on the fake robot, with our taught slots: 143 and 145 slide in, 144 goes straight down
+python3 scripts/paving.py row row_pick plan_143 -n 3 --place-list plan_143,plan_145,plan_144 \
+    --placer mixed --open-sides "143:1,-1;145:1,-1" --pick-dir-xy 0 1 --confirm none
 ```
 
-The row dry run uses locally taught poses in `data/site/positions.json`. The plan command also needs a plan JSON and the bed-to-robot calibration. [Site data and run outputs](data/README.md)
-
-`python3 scripts/paving.py run5` uses the field wrist-camera pickup and locates seat 147 or 157 from the bed marker. It slides toward the laid edge, lowers vertically and can retry a blocked move with the same paver. [Run 5 setup and commands](docs/run2.md#camera-located-seats-147-and-157)
-
-### Camera pick and place on the robot (final pipeline, 29 Nov)
-
-This is what ran on the GoFa on the last morning. The wrist camera chooses each stone from the pile, the arm carries it to a slot of the paving plan and sets it down, and the operator's hand corrections are saved and reused.
+On the robot, from the computer connected to the controller. Copy [scripts/.env.example](scripts/.env.example) to `scripts/.env` and fill in the controller address and login first.
 
 ```sh
+python3 scripts/paving.py status              # reads the controller state, moves nothing
+python3 scripts/paving.py setup start         # load and start PavingServer (never press Play)
+python3 scripts/handeye.py collect && python3 scripts/handeye.py solve    # wrist camera calibration with a ChArUco board
+
 # grab test: the camera picks, the operator corrects the grip by hand if it is off, the offset is learned
 python3 scripts/paving.py learn-grip -n 2
 
-# lay plan slots: stones from the camera, corner slots with the run5 slide, the others straight down
+# lay plan slots: stones from the camera, slots with open sides slide in, the others go straight down
 python3 scripts/paving.py row row_pick plan_x -n 3 --place-list plan_143,plan_145,plan_147 \
     --placer mixed --open-sides "143:1,-1;145:1,-1;147:1,-1" \
     --pick-from-camera --picker depth-first --real --confirm none --held-check ask
 ```
 
-- **Pick** ([pick3.py](src/paving/pick3.py)): overview photo with depth, then up to four close looks. Grounding DINO and SAM 2 outline the stones. A stone is refused if the cups do not fit, the top is not flat, or the camera housing or the robot's wrist would land on a higher stone. If every stone in view is blocked, the camera looks again at the higher stones and takes those first.
-- **Place** ([place_teach.py](src/paving/place_teach.py)): slots with open sides use the guarded run5 slide ([run5_demo.py](src/paving/run5_demo.py)); the others go straight down and release only within 2 mm of the seat. Slots that were never taught get their seat from a fit of the taught ones ([learn_place.py](src/paving/learn_place.py)).
-- **Learning from the operator**: `learn-grip` turns a hand correction of the grip into the gripper offset. When a set-down touches something, the stone stays on the gripper, the operator seats it by hand, and that pose is saved as the slot.
-- **Needs**: the model environment (PyTorch, Grounding DINO, SAM 2 weights), the ifm O3R wrist camera with a hand-eye calibration, and taught poses in `data/site/`. The run scripts used at the robot are in [johan/paving/scripts/](johan/paving/scripts/) (`preflight.sh`, `row.sh`, `teach_slot.sh`).
-- **Result on 29 Nov**: slots 145 and 147 were laid by the robot without help; 143 after one hand correction. The lying slots between two upright stones (144, 148) still needed the operator.
+The camera pick needs the packages in [requirements-robot.txt](requirements-robot.txt) and the two models: `python3 scripts/setup_models.py` fetches Grounding DINO and the SAM 2 weights to where the code expects them. The taught poses of our site (pile overview, reference grab, plan slots) and the learned gripper offset are in [data/site/](data/site/); on another site they have to be taught again. [scripts/robot/](scripts/robot/) has the checks and the run script used at the robot: `preflight.sh`, `row.sh demo`, `teach_slot.sh`.
 
-For real status or a supervised test, use the computer connected to ABB MGMT over Ethernet. Set the controller address and authorized login in the ignored `scripts/.env` using [the example config](scripts/.env.example), or point `ROBOT_ENV_FILE` at a separate local configuration. The shared Mac already has its login at `scripts/.env`.
+## What it did on the robot
+
+On the last morning the robot laid plan slots 145 and 147 by itself, with a camera-chosen stone each and the slide-in placement, in about 85 s per stone. Slot 143 needed one hand correction of 12 and 15 mm, which was saved. The lying slots closed in between two upright stones (144, 148) still needed the operator.
+
+What we learned on the way is in the code as checks: the wrist camera's depth is noisy at stone joints and gets filtered; the robot's wrist, not the gripper, is what hits higher stones; and the spacer ribs on the stones stop them sliding along laid neighbours.
+
+## Files
+
+| Path | Contents |
+|---|---|
+| [src/paving/](src/paving/) | Runtime: `pick3.py` camera pick, `stack.py` scans and grip checks, `run.py` pick-carry-place loop, `place_teach.py` and `learn_grip.py` learning from the operator, `run5_demo.py` guarded slide, `learn_place.py` seat fit, `robot/` controller client, fake robot and simulator |
+| [src/rapid/](src/rapid/) | The RAPID program on the controller |
+| [scripts/](scripts/) | Command-line entry point, calibration, robot run scripts |
+| [plan/](plan/) | The paving plan (herringbone with border and manhole), stones in laying order |
+| [calibration/](calibration/) | ChArUco boards, lens data and the last hand-eye calibration |
+| [tests/](tests/) | Offline tests with recorded scans |
+
+## Data
+
+Recordings from the robot sessions (wrist-camera photos with depth, pick decisions, run logs, calibration images, videos) are in the public dataset [ctrl-team-ssh/paving](https://huggingface.co/datasets/ctrl-team-ssh/paving). It mirrors this repository's `data/` paths:
 
 ```sh
-python3 scripts/paving.py status
+pip install -U huggingface_hub
+hf download ctrl-team-ssh/paving --repo-type dataset --local-dir . --include "data/*"
 ```
-
-Python sends requests over ABB Robot Web Services. The physical controller runs [PavingServer.mod](src/rapid/PavingServer.mod) and reports the result. [Program layout and robot setup](src/README.md)
-
-## Find files
-
-| Path | Purpose |
-|---|---|
-| [src/](src/README.md) | Shared Python runtime, GoFa simulator and the RAPID module |
-| [scripts/](scripts/) | Paving command-line entry point and the browser camera preview |
-| [tests/](tests/) | Offline tests for the runner, plan and controller handshake |
-| [data/](data/README.md) | Local taught poses, bed calibration, run outputs and recorded data |
-| [docs/](docs/challenge.md) | Challenge brief, deliverables and [reference material](docs/links.md) |
-| [infra/](infra/README.md) | Shared Mac, SSH, Windows and onboarding |
-| [johan/paving/](johan/paving/README.md), `vlad/`, other teammate folders | Experiments, source plans and compatibility entry points |
-
-Run the shared tests with `python3 -m pytest tests` in an environment with pytest and Requests. Keep controller credentials, large data and run outputs out of Git. Large files the project needs are shared publicly on Hugging Face at [ctrl-team-ssh/paving](https://huggingface.co/datasets/ctrl-team-ssh/paving). [Download and upload commands](data/README.md#large-files-on-hugging-face) · [Team rules](AGENTS.md)

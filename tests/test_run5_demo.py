@@ -15,7 +15,7 @@ SEAT = Pose(166., -738., -293., (.5, .5, -.5, -.5))
 
 
 def test_demo_order_keeps_two_open_sides_with_or_without_plan_144():
-    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'vlad/paving_plan.json')
+    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'plan/paving_plan.json')
     for filled in ({143, 145}, {143, 144, 145}):
         cells = plan2.observed_cells(layout, {o: ('filled' if s['already_laid'] or o in filled else 'empty', 0.)
                                              for o, s in layout['by_order'].items()})

@@ -2,8 +2,8 @@
 import json
 import math
 
-from paving import place_teach
-from paving.robot import Pose, RobotError
+from src.paving import place_teach
+from src.paving.robot import Pose, RobotError
 
 Q = (0.0234, 0.0314, -0.7089, -0.7042)
 CONF = (-1, 0, -2, 0)

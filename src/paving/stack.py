@@ -44,8 +44,8 @@ from .robot import Pose
 
 L, W, H = 195.0, 95.0, 78.0
 SITE_FILE = DATA / "site" / "stack.json"
-HANDEYE_CANDIDATES = [DATA / "site" / "handeye.json", REPO / "johan/paving/calibration/handeye.json"]
-LENS_INFO_CANDIDATES = [DATA / "site" / "o3r_port0_rgb_info.json", REPO / "johan/paving/calibration/o3r_port0_rgb_info.json"]
+HANDEYE_CANDIDATES = [DATA / "site" / "handeye.json", REPO / "calibration/handeye.json"]
+LENS_INFO_CANDIDATES = [DATA / "site" / "o3r_port0_rgb_info.json", REPO / "calibration/o3r_port0_rgb_info.json"]
 SITE = {
     "layer_top_z": -164.0,     # base z of a stone top on the reference layer, as the CLOSE depth scan reads it
     "pressed_z": -119.0,       # tool z that gripped on that layer (hand-pressed -115..-121 on 28 Nov)
