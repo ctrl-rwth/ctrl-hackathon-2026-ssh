@@ -95,6 +95,34 @@ def first_file(paths) -> Path:
     raise SystemExit(f"none of these files exist: {', '.join(str(p) for p in paths)}")
 
 
+def live_handeye_path() -> Path:
+    """Use a newer hand-eye solve from this checkout, ordered by capture time."""
+    site_path, *solver_paths = HANDEYE_CANDIDATES
+    if not solver_paths or not solver_paths[0].is_file():
+        return site_path
+    solver_path = solver_paths[0]
+
+    def capture_time(path):
+        calibration = json.loads(path.read_bytes())
+        if not isinstance(calibration, dict):
+            raise ValueError(f"expected a wrist calibration object in {path}")
+        try:
+            return time.strptime(calibration.get("run"), "%Y%m%d-%H%M%S")
+        except (TypeError, ValueError):
+            return None
+
+    solved = capture_time(solver_path)
+    if solved is None:
+        return site_path
+    if site_path.is_file():
+        installed = capture_time(site_path)
+        return solver_path if installed is not None and solved > installed else site_path
+
+    run_name = time.strftime("%Y%m%d-%H%M%S", solved)
+    samples = solver_path.parent.parent / "data" / "handeye" / run_name / "samples.json"
+    return solver_path if samples.is_file() else site_path
+
+
 # ---------------------------------------------------------------- scans
 @dataclass
 class Scan:

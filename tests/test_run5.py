@@ -134,7 +134,31 @@ def test_live_routes_to_run3_camera_discovery(monkeypatch):
     assert run5.main(['--live', '--execute', '--slot', '147']) == 0
 
 
-@pytest.mark.parametrize('scenario', ['normal', 'blocked', 'preview', 'no pick'])
+def test_live_handeye_prefers_the_installed_calibration_on_equal_capture_times(tmp_path, monkeypatch):
+    installed = tmp_path / 'site.json'
+    solved = tmp_path / 'handeye.json'
+    installed.write_text(json.dumps({'run': '20261129-054000'}))
+    solved.write_text(json.dumps({'run': '20261129-054000'}))
+    monkeypatch.setattr(stack, 'HANDEYE_CANDIDATES', [installed, solved])
+    assert stack.live_handeye_path() == installed
+
+
+def test_live_handeye_accepts_a_solver_file_with_a_local_capture(tmp_path, monkeypatch):
+    installed = tmp_path / 'site' / 'handeye.json'
+    solved = tmp_path / 'calibration' / 'handeye.json'
+    run_id = '20261129-054000'
+    solved.parent.mkdir()
+    solved.write_text(json.dumps({'run': run_id}))
+    monkeypatch.setattr(stack, 'HANDEYE_CANDIDATES', [installed, solved])
+    assert stack.live_handeye_path() == installed
+
+    capture = tmp_path / 'data' / 'handeye' / run_id
+    capture.mkdir(parents=True)
+    (capture / 'samples.json').write_text('[]')
+    assert stack.live_handeye_path() == solved
+
+
+@pytest.mark.parametrize('scenario', ['normal', 'blocked', 'preview', 'no pick', 'explicit calibration'])
 def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypatch, scenario):
     from src.paving.__main__ import main
     from src.paving.run5_demo import waypoints
@@ -144,11 +168,17 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
     robot = fake.FakeRobot(start=view, limits=box, time_scale=0., verbose=False)
     positions = tmp_path / 'positions.json'
     positions.write_text(json.dumps({name: vars(view) for name in ('row_pick', 'board_view', 'pile_view')}))
-    handeye = tmp_path / 'handeye.json'
-    handeye.write_text('{}')
+    handeye = tmp_path / 'site-handeye.json'
+    solver_output = tmp_path / 'solved-handeye.json'
+    old_run = '20261129-033500'
+    new_run = '20261129-054000'
+    solver_output.write_text(json.dumps({'run': new_run}))
+    handeye.write_text(json.dumps({'run': old_run}))
+    expected_run = old_run if scenario == 'explicit calibration' else new_run
     frame = plan2.BedFrame(np.array([-1000., -1000., -290.]), np.eye(3), 0.)
     stone = stack.Stone(-1700., 50., 0., True, -150., 0, -164., 1., yaw=0., ok=True)
-    pick = stack.pick_pose(stone, view, stack.SITE)
+    settings = {**stack.SITE, 'out_mm': 16.4, 'along_mm': 4.3}
+    pick = stack.pick_pose(stone, view, settings)
     picks = []
 
     def observe_bed(planner, scan, role):
@@ -158,12 +188,14 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
                                 for o, item in planner.layout['by_order'].items()}
         planner.refresh_slots()
 
-    def camera_pick(rb, _poses, _directory, *, scan_pose, grab, **_kwargs):
+    def camera_pick(rb, _poses, _directory, *, s, scan_pose, grab, **_kwargs):
         assert rb is robot and scan_pose == 'pile_view'
+        assert s is settings
         picks.append(grab('far').name)
         return (None, None) if scenario == 'no pick' else (pick, stone)
 
-    def capture(rb, _settings, _he, name, _directory):
+    def capture(rb, _settings, he, name, _directory):
+        assert he['run'] == expected_run
         here = rb.pose()
         return SimpleNamespace(name=name, tool=np.array([here.x, here.y, here.z]), q=here.q,
                                img=np.zeros((1, 1, 3)), B=np.ones((1, 3)))
@@ -189,8 +221,8 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
 
     monkeypatch.setattr(run5.run3, 'POSITIONS', positions)
     monkeypatch.setattr(run5.run3, 'RUNS', tmp_path)
-    monkeypatch.setattr(stack, 'HANDEYE_CANDIDATES', [handeye])
-    monkeypatch.setattr(stack, 'site', lambda: stack.SITE)
+    monkeypatch.setattr(stack, 'HANDEYE_CANDIDATES', [handeye, solver_output])
+    monkeypatch.setattr(stack, 'site', lambda: settings)
     monkeypatch.setattr(fake, 'LIMITS', box)
     monkeypatch.setattr(pick3, 'detector', lambda: object())
     monkeypatch.setattr(pick3, 'camera_pick', camera_pick)
@@ -204,15 +236,21 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
     monkeypatch.setattr(run5.time, 'sleep', lambda _: None)
     monkeypatch.setattr('builtins.input', lambda _: 'y')
 
-    args = ['run5', '--preview'] if scenario == 'preview' else ['run5']
+    args = ['run5']
+    if scenario in ('preview', 'explicit calibration'):
+        args.append('--preview')
+    if scenario == 'explicit calibration':
+        args.extend(['--handeye', str(handeye)])
     assert main(args) == (2 if scenario == 'no pick' else 0)
     report_path = next((tmp_path / 'run5').glob('live-*/report.json'))
     report = json.loads(report_path.read_text())
     assert picks == ['far'] and report['pickup_pipeline'] == 'pick3'
+    assert report['handeye']['run'] == expected_run
+    assert report['gripper_offset_mm'] == {'across': 16.4, 'along': 4.3}
     vacuum = [entry for entry in robot.log if entry[0] == 'vacuum']
-    if scenario in ('preview', 'no pick'):
+    if scenario in ('preview', 'explicit calibration', 'no pick'):
         assert not vacuum and not report_path.with_name('motion.json').exists()
-        assert report['result'] == ('target preview' if scenario == 'preview' else 'insufficient evidence')
+        assert report['result'] == ('insufficient evidence' if scenario == 'no pick' else 'target preview')
         return
     motion = json.loads(report_path.with_name('motion.json').read_text())
     assert report['target']['stone'] == 147 and motion['plan'][0]['pick']['z'] == pick.z

@@ -792,12 +792,22 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
         poses = json.loads(a.positions.read_text())
         handeye_path = a.handeye
         if handeye_path is None:
-            handeye_path = stack.HANDEYE_CANDIDATES[0] if live else stack.first_file(stack.HANDEYE_CANDIDATES)
+            if field_pickup:
+                handeye_path = stack.live_handeye_path()
+            else:
+                handeye_path = stack.HANDEYE_CANDIDATES[0] if live else stack.first_file(stack.HANDEYE_CANDIDATES)
             if live and not handeye_path.is_file():
                 raise ValueError('supply this session\'s new wrist calibration with --handeye FILE')
         calibration = handeye_path.read_bytes()
         he = json.loads(calibration)
         report['handeye'] = {'file': str(handeye_path), 'sha256': hashlib.sha256(calibration).hexdigest()}
+        if field_pickup:
+            capture_run = he.get('run')
+            report['handeye']['run'] = capture_run
+            print(f"Wrist calibration {handeye_path} (capture {capture_run or 'unrecorded'})")
+            across, along = settings['out_mm'], settings['along_mm']
+            report['gripper_offset_mm'] = {'across': across, 'along': along}
+            print(f'Gripper offset {across:g} mm across, {along:+g} mm along')
         if settings['ref_pose'] not in poses:
             raise ValueError(f"missing reference tool orientation {settings['ref_pose']} in {a.positions}")
         detector = None
