@@ -432,6 +432,10 @@ def main(argv=None) -> int:
     ap.add_argument("--scans", nargs=2, type=Path, metavar=("FAR", "CLOSE"),
                     help="saved scans to use in place of the camera (offline rehearsal of --pick-from-camera)")
     ap.add_argument("--stone-near", nargs=2, type=float, metavar=("X", "Y"), help="camera pick: prefer the stone nearest to this")
+    ap.add_argument("--picker", choices=["outline", "depth-first"], default="outline",
+                    help="camera pick: outline = 28 Nov stack reader; depth-first = run3's picker (pick3.py, needs the "
+                         "model environment), closest stone to the robot first")
+    ap.add_argument("--scan-pose", default="pile_view", help="depth-first: taught pose for the pile overview")
     ap.add_argument("--positions", type=Path, default=POSITIONS, help="positions file (default positions.json)")
     ap.add_argument("--real", action="store_true", help="the robot in .env; prints the plan and asks before it starts")
     ap.add_argument("--sim", action="store_true", help="the simulated GoFa (paving/robot/sim.py)")
@@ -482,7 +486,23 @@ def main(argv=None) -> int:
         pick_provider = None
         if a.pick_from_camera:
             from . import stack
-            if a.scans:
+            if a.picker == "depth-first":
+                from . import pick3
+                det = pick3.detector()
+                if a.scans:
+                    far, close = stack.load_scan(a.scans[0]), stack.load_scan(a.scans[1])
+
+                    def pick_provider(_robot, _t):
+                        return pick3.offline_pick(far, close, store, det=det)
+                elif a.real:
+                    def pick_provider(rb, t):
+                        save = RUNS / "pick3" / f"{time.strftime('%Y%m%d-%H%M%S')}_stone{t['stone']}"
+                        save.mkdir(parents=True, exist_ok=True)
+                        return pick3.camera_pick(rb, store, save, det=det, scan_pose=a.scan_pose, box=box)[0]
+                else:
+                    print("--pick-from-camera needs --real (camera at the robot) or --scans FAR CLOSE")
+                    return 1
+            elif a.scans:
                 far, close = stack.load_scan(a.scans[0]), stack.load_scan(a.scans[1])
                 ref = load_pose(store, stack.site()["ref_pose"])
 

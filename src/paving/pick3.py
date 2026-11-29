@@ -1,0 +1,111 @@
+"""run3's depth-first camera pick inside the 28 Nov pick-and-place process.
+
+`run.py row PICK PLACE --pick-from-camera --picker depth-first` lays stones exactly like the taught row (press, suction
+on, slow lift, held check, carry by turning joint 1, slow set-down, suction off only when seated), but before every
+stone the wrist camera chooses which stone to pick:
+
+1. joint move to the scan pose above the pile (default `pile_view`), overview photo with depth;
+2. depth-first areas on the pile, closest to the robot first (depth_first3, frozen with run3);
+3. close look: camera about 45 cm straight above the area, taught wrist orientation (no wrist turn);
+4. the model outlines every stone; they are tried closest to the robot first until one passes the grip checks
+   (cups, flatness, higher neighbour, camera room) - run3 stopped at the first refusal;
+5. pick pose = taught orientation turned by the stone's angle, height from the touched reference plus whole layers.
+
+Placing stays at the taught spots. Nothing here moves the arm down to a stone; run.py does that.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from . import pile_model, stack
+from .robot import Pose
+
+
+def detector():
+    from .depth_first3 import DepthFirstDetector
+    return DepthFirstDetector()
+
+
+def stone_poses(det, close) -> list:
+    """Every complete, flat 195 x 95 stone the model outlines in the close view, closest to the robot first."""
+    from . import depth_first3 as df
+    P, uv = df.camera_points(close)
+    if len(P) < 200:
+        return []
+    u = df.up_from_depth(P)
+    top, _ = df.HeightMap(P, u).top_level()
+    poses = []
+    for s in df.stone_planes(det.model, close, P, uv, u):
+        if "n" not in s or s["edge"] or s["fill"] < 0.85:
+            continue
+        if abs(s["length"] - df.L) > 25 or abs(s["width"] - df.W) > 15 or s["lean"] > 10 or s["tilt_up"] > 20:
+            continue
+        if s["height"] < top - 3 * df.H:                      # floor, not the pile
+            continue
+        cb = close.Rbc @ s["centre"] + close.tbc
+        lb = close.Rbc @ s["long_dir"]
+        yaw = (math.degrees(math.atan2(-lb[0], lb[1])) + 90) % 180 - 90
+        poses.append(dict(centre_xy_mm=[float(cb[0]), float(cb[1])], top_z_mm=float(cb[2]), yaw_from_base_y_deg=float(yaw),
+                          size_mm=[float(s["length"]), float(s["width"])], outline_iou=float(s["fill"])))
+    poses.sort(key=lambda p: math.hypot(*p["centre_xy_mm"]))
+    return poses
+
+
+def choose(det, close, s: dict, out=print):
+    """The closest stone that passes every grip check, or None."""
+    for pose in stone_poses(det, close):
+        st = pile_model.qualify(close, pose, s)
+        x, y = pose["centre_xy_mm"]
+        out(f"  stone ({x:.0f}, {y:.0f}) top {pose['top_z_mm']:.0f}, {math.hypot(x, y):.0f} mm from the base: "
+            + ("OK" if st.ok else st.reason))
+        if st.ok:
+            return st
+    return None
+
+
+def reference(store: dict, s: dict) -> Pose:
+    r = store[s["ref_pose"]]
+    return Pose(r["x"], r["y"], r["z"], tuple(r["q"]), tuple(r["conf"]))
+
+
+def offline_pick(far, close, store: dict, s: dict | None = None, det=None, out=print):
+    """Saved overview + close-up: the pick pose the live run would use, or None."""
+    s = s or stack.site()
+    st = choose(det or detector(), close, s, out)
+    return stack.pick_pose(st, reference(store, s), s) if st is not None else None
+
+
+def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None = None, det=None, out=print,
+                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None):
+    """With the robot: overview at the scan pose, close looks above the nearest areas. Returns (pick Pose, Stone)
+    or (None, None). Moves only to the scan pose and the close-look poses, never down to a stone."""
+    s = s or stack.site()
+    for name in (s["ref_pose"], scan_pose):
+        if name not in store:
+            raise SystemExit(f"taught pose '{name}' missing in the positions file")
+    ref = reference(store, s)
+    if grab is None:
+        he = json.loads(stack.first_file(stack.HANDEYE_CANDIDATES).read_text())
+        grab = lambda nm: stack.grab_scan(robot, s, he, nm, save_dir)  # noqa: E731
+    det = det or detector()
+    out(f"scan pose '{scan_pose}' (joint move)")
+    robot.move_joints(store[scan_pose]["joints"], speed=60)
+    far = grab("far")
+    areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
+    out(f"{len(areas)} flat areas on the pile")
+    for area in areas[:tries]:
+        look = stack.close_look_pose(dict(x=area["x"], y=area["y"], angle=0.0, long_y=True), ref, s, far.cam_in_tool)
+        if box is not None and not all(box[k][0] <= getattr(look, k) <= box[k][1] for k in "xyz"):
+            out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
+            continue
+        out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
+        robot.move(look, speed=40, linear=True)
+        st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out)
+        if st is not None:
+            pk = stack.pick_pose(st, ref, s)
+            out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "
+                f"turned {st.yaw:.1f} deg")
+            return pk, st
+    return None, None

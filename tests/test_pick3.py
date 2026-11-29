@@ -1,0 +1,38 @@
+"""pick3: run3's picker inside the taught pick-and-place runner."""
+from types import SimpleNamespace
+
+from src.paving import pick3, stack
+from src.paving.robot import Pose
+
+STORE = {"row_pick": dict(x=-785.0, y=-141.0, z=-121.0, q=[0.5, 0.5, 0.5, 0.5], conf=[-2, 0, -2, 0])}
+
+
+def poses(*xy):
+    return [dict(centre_xy_mm=[x, y], top_z_mm=-166.0, yaw_from_base_y_deg=1.0, size_mm=[196.0, 96.0], outline_iou=0.95)
+            for x, y in xy]
+
+
+def test_walks_to_the_next_closest_stone_when_the_closest_fails(monkeypatch):
+    monkeypatch.setattr(pick3, "stone_poses", lambda det, close: poses((-860, -143), (-1064, -152)))
+
+    def qualify(close, pose, s):
+        x = pose["centre_xy_mm"][0]
+        return SimpleNamespace(ok=x < -1000, reason="" if x < -1000 else "something higher stands right next to it",
+                               x=x, y=pose["centre_xy_mm"][1], yaw=1.0, layer=0)
+    monkeypatch.setattr(pick3.pile_model, "qualify", qualify)
+    said = []
+    st = pick3.choose(None, None, stack.site(), said.append)
+    assert st.x == -1064 and len(said) == 2 and "higher" in said[0]
+
+
+def test_offline_pick_gives_the_pressed_tool_pose(monkeypatch):
+    s = stack.site()
+    st = stack.Stone(-1064.0, -152.0, 1.2, True, -166.0, 0, -166.0, 90.0, yaw=1.2, ok=True)
+    monkeypatch.setattr(pick3, "choose", lambda det, close, s, out=print: st)
+    pk = pick3.offline_pick(None, None, STORE, s, det=object())
+    assert isinstance(pk, Pose) and abs(pk.z - s["pressed_z"]) < 1e-6
+
+
+def test_nothing_passes_gives_no_pick(monkeypatch):
+    monkeypatch.setattr(pick3, "choose", lambda det, close, s, out=print: None)
+    assert pick3.offline_pick(None, None, STORE, stack.site(), det=object()) is None
