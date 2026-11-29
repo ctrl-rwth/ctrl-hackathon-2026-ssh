@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from src.paving import plan, plan2, run5, stack
+from src.paving import pick3, plan, plan2, run5, stack
 from src.paving.robot import Pose, fake
 
 
@@ -126,11 +126,100 @@ def test_live_routes_to_run3_camera_discovery(monkeypatch):
         assert options['planner_type'] is run5.CameraPlanner
         assert options['slot_orders'] == (147, 157)
         assert options['wrist_only'] and options['try_next_slot']
+        assert options['field_pickup']
         assert options['placement_runner'] is run5.execute_camera_placement
         return 0
 
     monkeypatch.setattr(run5.run3, 'command', command)
     assert run5.main(['--live', '--execute', '--slot', '147']) == 0
+
+
+@pytest.mark.parametrize('scenario', ['normal', 'blocked', 'preview', 'no pick'])
+def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypatch, scenario):
+    from src.paving.__main__ import main
+    from src.paving.run5_demo import waypoints
+
+    box = {axis: (-2500., 2500.) for axis in 'xyz'}
+    view = Pose(-500., -500., 350.)
+    robot = fake.FakeRobot(start=view, limits=box, time_scale=0., verbose=False)
+    positions = tmp_path / 'positions.json'
+    positions.write_text(json.dumps({name: vars(view) for name in ('row_pick', 'board_view', 'pile_view')}))
+    handeye = tmp_path / 'handeye.json'
+    handeye.write_text('{}')
+    frame = plan2.BedFrame(np.array([-1000., -1000., -290.]), np.eye(3), 0.)
+    stone = stack.Stone(-1700., 50., 0., True, -150., 0, -164., 1., yaw=0., ok=True)
+    pick = stack.pick_pose(stone, view, stack.SITE)
+    picks = []
+
+    def observe_bed(planner, scan, role):
+        assert role == 'bed' and planner.marker_xy == (0., 0.) and planner.joint == 3.
+        planner.frame = frame
+        planner.bed_evidence = {o: ('filled', 0.) if item['already_laid'] else ('empty', -78.)
+                                for o, item in planner.layout['by_order'].items()}
+        planner.refresh_slots()
+
+    def camera_pick(rb, _poses, _directory, *, scan_pose, grab, **_kwargs):
+        assert rb is robot and scan_pose == 'pile_view'
+        picks.append(grab('far').name)
+        return (None, None) if scenario == 'no pick' else (pick, stone)
+
+    def capture(rb, _settings, _he, name, _directory):
+        here = rb.pose()
+        return SimpleNamespace(name=name, tool=np.array([here.x, here.y, here.z]), q=here.q,
+                               img=np.zeros((1, 1, 3)), B=np.ones((1, 3)))
+
+    def reference(planner, scan):
+        _, ground = planner.placement_slot()
+        target = planner.target
+        assert target['pick'] == pick
+        _, _, stage, above, _ = waypoints(target['place'], target['slide'], target['carry_z'])
+        real_move = robot.move
+        interrupted_slide = False
+
+        def move(goal, **kwargs):
+            nonlocal interrupted_slide
+            if scenario == 'blocked' and goal == above and not interrupted_slide:
+                interrupted_slide = True
+                goal = above.moved(dx=(stage.x - above.x) / 2, dy=(stage.y - above.y) / 2)
+            real_move(goal, **kwargs)
+
+        monkeypatch.setattr(robot, 'move', move)
+        return SimpleNamespace(scan=scan, ground=ground, standoff_mm=lambda: 400.,
+                               measure=lambda *_: {'status': 'verified'})
+
+    monkeypatch.setattr(run5.run3, 'POSITIONS', positions)
+    monkeypatch.setattr(run5.run3, 'RUNS', tmp_path)
+    monkeypatch.setattr(stack, 'HANDEYE_CANDIDATES', [handeye])
+    monkeypatch.setattr(stack, 'site', lambda: stack.SITE)
+    monkeypatch.setattr(fake, 'LIMITS', box)
+    monkeypatch.setattr(pick3, 'detector', lambda: object())
+    monkeypatch.setattr(pick3, 'camera_pick', camera_pick)
+    monkeypatch.setattr(run5.run3, 'connect', lambda **_: robot)
+    monkeypatch.setattr(run5.run3, 'stable_capture', capture)
+    monkeypatch.setattr(run5.run3, 'overlay', lambda *_: 'bed.jpg')
+    monkeypatch.setattr(run5.run3, 'close_inspection_pose', lambda *_: view)
+    monkeypatch.setattr(run5.run3.BedSurvey, 'decide', lambda *_: {'action': 'complete', 'confirmed_orders': [147, 157]})
+    monkeypatch.setattr(run5.CameraPlanner, 'observe', observe_bed)
+    monkeypatch.setattr(run5.CameraPlanner, 'placement_reference', reference)
+    monkeypatch.setattr(run5.time, 'sleep', lambda _: None)
+    monkeypatch.setattr('builtins.input', lambda _: 'y')
+
+    args = ['run5', '--preview'] if scenario == 'preview' else ['run5']
+    assert main(args) == (2 if scenario == 'no pick' else 0)
+    report_path = next((tmp_path / 'run5').glob('live-*/report.json'))
+    report = json.loads(report_path.read_text())
+    assert picks == ['far'] and report['pickup_pipeline'] == 'pick3'
+    vacuum = [entry for entry in robot.log if entry[0] == 'vacuum']
+    if scenario in ('preview', 'no pick'):
+        assert not vacuum and not report_path.with_name('motion.json').exists()
+        assert report['result'] == ('target preview' if scenario == 'preview' else 'insufficient evidence')
+        return
+    motion = json.loads(report_path.with_name('motion.json').read_text())
+    assert report['target']['stone'] == 147 and motion['plan'][0]['pick']['z'] == pick.z
+    assert vacuum == [('vacuum', False), ('vacuum', True), ('vacuum', False)]
+    events = report['placement_attempts'][0]['events']
+    assert sum(event['event'] == 'blocked' for event in events) == (scenario == 'blocked')
+    assert sum(event.get('step') == 'vertical withdrawal with held paver' for event in events) == (scenario == 'blocked')
 
 
 @pytest.mark.parametrize('order', [147, 157])

@@ -325,15 +325,24 @@ def execute_camera_placement(robot, planner, reference, view_pose, handeye, tole
 
 
 def main(argv=None):
-    if argv and argv[0] == 'auto':
+    argv = list(argv or ())
+    if argv[:1] == ['auto']:
         return run3.command(argv[1:], program='run5', description=f'Automatic experiment, invoked as run5 auto. {__doc__}',
                             planner_type=Planner, slot_policies=('easy',), placement_runner=execute_placement,
                             try_next_slot=True)
-    if argv and (argv[0] == 'camera' or ('--live' in argv and argv[0] != 'demo')):
-        args = argv[1:] if argv[0] == 'camera' else argv
-        return run3.command(args, program='run5', description='Locate slot 147 or 157 with the Run 3 wrist survey.',
-                            planner_type=CameraPlanner, slot_orders=CAMERA_SLOTS, wrist_only=True,
-                            slot_policies=('easy',), placement_runner=execute_camera_placement, try_next_slot=True,
-                            check_held_view=False)
-    from .run5_demo import main as demo
-    return demo(argv[1:] if argv and argv[0] == 'demo' else argv)
+    taught_demo = {'--execute', '--two', '--held-only', '--simulate', '--wrist-recording'}
+    if argv[:1] == ['demo'] or (argv[:1] != ['camera'] and '--live' not in argv
+                                and taught_demo.intersection(arg.split('=', 1)[0] for arg in argv)):
+        from .run5_demo import main as demo
+        return demo(argv[1:] if argv[:1] == ['demo'] else argv)
+
+    replay = argv[:1] == ['camera'] and '--live' not in argv
+    args = argv[1:] if argv[:1] == ['camera'] else argv
+    defaults = None if replay else dict(live=True, execute='--live' not in args, marker_xy=(0., 0.), joint_mm=3.,
+                                        bed_view='board_view', pile_view='pile_view', bed_survey_goal='slot')
+    return run3.command(args, program='run5',
+                        description='Pick with the field camera picker and slide into slot 147 or 157. '
+                                    'Live defaults: marker XY (0, 0) mm and joint margin 3 mm.',
+                        planner_type=CameraPlanner, slot_orders=CAMERA_SLOTS, wrist_only=True,
+                        slot_policies=('easy',), placement_runner=execute_camera_placement, try_next_slot=True,
+                        check_held_view=False, defaults=defaults, field_pickup=True)

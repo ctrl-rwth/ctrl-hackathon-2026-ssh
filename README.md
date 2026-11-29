@@ -16,7 +16,7 @@ python3 scripts/paving.py row row_pick row_place --dry-run
 
 The row dry run uses locally taught poses in `data/site/positions.json`. The plan command also needs a plan JSON and the bed-to-robot calibration. [Site data and run outputs](data/README.md)
 
-`run5 --live --execute` uses the Run 3 wrist survey to locate seat 147 or 157. It slides toward the laid edge and then lowers vertically to seat the paver. [Run 5 commands and field notes](docs/run2.md#camera-located-seats-147-and-157)
+`python3 scripts/paving.py run5` uses the field wrist-camera pickup and locates seat 147 or 157 from the bed marker. It slides toward the laid edge, lowers vertically and can retry a blocked move with the same paver. [Run 5 setup and commands](docs/run2.md#camera-located-seats-147-and-157)
 
 For real status or a supervised test, use the computer connected to ABB MGMT over Ethernet. Set the controller address and authorized login in the ignored `scripts/.env` using [the example config](scripts/.env.example), or point `ROBOT_ENV_FILE` at a separate local configuration. The shared Mac already has its login at `scripts/.env`.
 

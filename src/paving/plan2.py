@@ -461,6 +461,7 @@ class Planner:
     stationary_bed: bool = False
     slot_policy: str = "open"
     bed_depth_views: list = field(default_factory=list)
+    camera_pick_pose: Pose | None = None
 
     def refresh_slots(self):
         self.slots = bed_slots(self.layout, self.bed_evidence)
@@ -597,10 +598,8 @@ class Planner:
         missing = []
         if self.frame is None or not self.slots:
             missing.append('bed')
-        if not self.candidates:
-            missing.append('pile')
-        elif self.pickup is None:
-            missing.append('close')
+        if self.pickup is None:
+            missing.append('close' if self.candidates else 'pile')
         elif self.target is None and self.slots:
             missing.append('bed')
         return missing
@@ -626,8 +625,10 @@ class Planner:
         grip = self.pickup
         settings = self.settings
         contact_offset = settings['pressed_z'] - settings['layer_top_z']
-        pick = stack.pick_pose(grip, self.reference, settings)
-        pick.z = grip.top_z + contact_offset
+        pick = self.camera_pick_pose
+        if pick is None:
+            pick = stack.pick_pose(grip, self.reference, settings)
+            pick.z = grip.top_z + contact_offset
         bed_yaw = math.degrees(math.atan2(self.frame.axes[1, 0], self.frame.axes[0, 0]))
         for stone, ground in self.slots:
             top = self.frame.to_base([stone['x_mm'], stone['y_mm'], ground + stone['height_mm']])

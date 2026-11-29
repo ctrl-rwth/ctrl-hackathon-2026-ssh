@@ -255,19 +255,19 @@ After the offline inspection checks and both one-stone setups pass, use a clearl
 
 ### Camera-located seats 147 and 157
 
-`run5 --live --execute` uses the Run 3 wrist camera survey to register the bed marker and calculate the seat from the plan and observed bedding. The candidates are 147 and 157, in that order when both are eligible. A fresh close view checks the empty seat, slide corridor and housing clearance before the pick. A blocked or uncertain candidate is skipped. The command places one paver per invocation. `--slot 147` or `--slot 157` selects one candidate, and a fresh run checks the bed again for the next one.
+`run5` runs one supervised cycle. It registers the bed marker with the wrist camera and calculates the seat from the plan and observed bedding. The candidates are 147 and 157, in that order when both are eligible. A fresh close view checks the empty seat, slide corridor and housing clearance before the pick. A blocked or uncertain candidate is skipped. `--slot 147` or `--slot 157` selects one candidate. A fresh run checks the bed again for the next paver.
 
 ```sh
-python3 scripts/paving.py run5 --live --execute --bed-survey-goal slot \
-  --marker-xy "$MARKER_X_MM" "$MARKER_Y_MM" --joint-mm "$JOINT_MM" \
-  --handeye data/site/handeye.json --bed-view board_view --pile-view pile_view
+python3 scripts/paving.py run5
 ```
 
-The poses file supplies the wrist viewing poses and pickup orientation. Seat 147 and seat 157 are calculated from the views. Omit `--execute` for a live target preview. To replay saved wrist views, use `run5 camera --view ROLE=PATH` with the matching calibration and plan settings. The supervised move still slides horizontally at 40 mm, lowers vertically and retries a confirmed short move with the same paver. The post-release depth inspection reports whether the result can be verified.
+The defaults assume that the printed marker starts at plan XY `(0, 0)` and the joint margin is 3 mm. Confirm both at the first prompt or pass the measured values with `--marker-xy X Y --joint-mm MM`. The wrist uses `board_view` and `pile_view` from `data/site/positions.json` and reads `data/site/handeye.json` by default. Use `--preview` to observe and print the targets without gripping or placing a paver. To replay saved wrist views, use `run5 camera --view ROLE=PATH` with the matching calibration and plan settings.
+
+Pickup uses the same `pick3` code and gripper settings as the physical `row --pick-from-camera --picker depth-first` loop. It checks the grasp with the operator before carrying the paver. Run 5 slides horizontally 40 mm above the bedding, lowers vertically and retries a confirmed blocked move with the same paver up to three times. The post-release depth inspection reports whether the result can be verified.
 
 ### Five-minute demo with taught seats
 
-`run5` uses the field Run 3 wrist pickup and the common grip check and carry. The first target is `plan_158`, and `plan_157` is the second target. In the field runs using the Run 3 picker and `row`, these placement poses were hand-taught and saved in `data/site/positions.json`.
+`run5 demo` uses the field Run 3 wrist pickup and the common grip check and carry. The first target is `plan_158`, and `plan_157` is the second target. In the field runs using the Run 3 picker and `row`, these placement poses were hand-taught and saved in `data/site/positions.json`.
 
 | Seat | Saved tool XYZ in ABB base mm | Plan frontier |
 |---|---:|---|
@@ -278,19 +278,19 @@ The poses file supplies the wrist viewing poses and pickup orientation. Seat 147
 Check the current occupancy, joint fit and open sides. These coordinates and open-side directions refer to the recorded parking orientation. To update a seat, hand-guide the arm in manual mode with a centred paver flat on the bedding at the intended joint. Save the stationary flange pose with `python3 scripts/paving.py positions save plan_158` or `plan_157`.
 
 ```sh
-python3 scripts/paving.py run5 --two
-python3 scripts/paving.py run5 --slot 158 --execute
-python3 scripts/paving.py run5 --slot 157 --execute
-python3 scripts/paving.py run5 --slot 147 --execute
+python3 scripts/paving.py run5 demo --two
+python3 scripts/paving.py run5 demo --slot 158 --execute
+python3 scripts/paving.py run5 demo --slot 157 --execute
+python3 scripts/paving.py run5 demo --slot 147 --execute
 ```
 
 For the two-edge slide at `plan_147`, check that the seat and entry across `plan_148`, `plan_160` and `plan_172` are clear. Stone 115 on the right and stone 114 below define the corner in the plan. The close-up map is in `data/runs/run5/plan-147-candidate.png` on the shared Mac. Use `--slot 147` with the supervised recovery test to rehearse the same seat and vertical fallback.
 
-Run 5 picks and places one paver by default. Add `--two` to pick and place both in order. `--held-only` isolates placement with a paver already on the cups. The arm carries the paver high, stages 25 mm out per open axis, and lowers until the underside is nominally 40 mm above the bedding. It moves horizontally to the taught XY at 5 mm/s and then lowers vertically at 5 mm/s. The operator checks clear joints and flat seating. Suction is released after the tool reaches the taught seat and the operator confirms. A detected short move along the open-side lowering, horizontal slide or final descent retains suction. After the operator confirms contact, a clear vertical retreat, and that the obstruction is cleared and the seat remains valid, the arm retreats vertically and retries the full placement up to three times. At the slide height, adjacent pavers can still be taller than the underside, so check the measured clearance along the slide.
+The taught demo picks and places one paver with `--execute`. Add `--two` to pick and place both in order. `--held-only` isolates placement with a paver already on the cups. The arm carries the paver high, stages 25 mm out per open axis, and lowers until the underside is nominally 40 mm above the bedding. It moves horizontally to the taught XY at 5 mm/s and then lowers vertically at 5 mm/s. The operator checks clear joints and seating before release. A detected short move along the open-side lowering, horizontal slide or final descent retains suction. After the operator confirms contact, a clear vertical retreat, and that the obstruction is cleared and the seat remains valid, the arm retreats vertically and retries the full placement up to three times. At the slide height, adjacent pavers can still be taller than the underside, so check the measured clearance along the slide.
 
 The wrist camera records the entry and finished placement. The tool uses taught XY, orientation and Z through the entire path. Depth reports spatial coverage and median height for review. Incomplete depth is labeled inconclusive, and the operator confirms the physical path and seating. Run logs are under `data/runs/run5/demo/`.
 
-For offline rehearsal, run `python3 scripts/paving.py run5 --simulate --two --positions ARCHIVED_POSITIONS`. The simulation uses the taught `row_pick` as a stand-in for the camera detector. Use `--held-only` to start directly with a held paver. Add `--wrist-recording PATH --handeye ORIGINAL_CALIBRATION` to evaluate a saved wrist RGB-D view of the bed. Repeat `--wrist-recording` for multiple views from that calibration. The rehearsals test command order, travel and release independently of the real robot. Verify the actual joint clearance and seating on hardware.
+For offline rehearsal, run `python3 scripts/paving.py run5 demo --simulate --two --positions ARCHIVED_POSITIONS`. The simulation uses the taught `row_pick` as a stand-in for the camera detector. Use `--held-only` to start directly with a held paver. Add `--wrist-recording PATH --handeye ORIGINAL_CALIBRATION` to evaluate a saved wrist RGB-D view of the bed. Repeat `--wrist-recording` for multiple views from that calibration. The rehearsals test command order, travel and release independently of the real robot. Verify the actual joint clearance and seating on hardware.
 
 Three saved wrist views of the bed (`205503_inspection_low`, `205440_placement_lower` and `211618_arc_grazing`) exercised the placement coverage report. Some views missed one or both planned areas, and covered views returned different surface heights. The held-paver simulation and GoFa kinematics completed the local slide and vertical seating for both taught seats. Full-cycle tests inject short horizontal and vertical moves and verify a retry with the same paver and a single release after seating.
 

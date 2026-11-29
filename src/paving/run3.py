@@ -569,7 +569,8 @@ def overlay(scan, planner, directory, index):
     return path.name
 
 
-def discover(planner, views, acquire, directory, limit, report, save, stationary_retry=False, survey=None):
+def discover(planner, views, acquire, directory, limit, report, save, stationary_retry=False, survey=None,
+             find_pickup=None):
     remaining = list(views)
     retry = None
     for index in range(limit):
@@ -615,7 +616,7 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
             report['bed_model'] = planner.save_bed_model(directory)
         report['views'].append(event)
         if survey is not None and view[0] == 'bed':
-            reserve = 0 if survey.goal == 'map' else 2
+            reserve = 0 if survey.goal == 'map' or find_pickup else 2
             decision = survey.decide(planner, scan, directory/'bed-model.npz',
                                      limit-index-1-reserve, aimed_wrist_pose)
             if 'restored_model' in decision:
@@ -652,6 +653,17 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
         if (stationary_retry and not repeated and not anchor_found
                 and view[1] not in ('survey-a', 'survey-b', 'candidate') and planner.missing() == before):
             retry = (view[0], 'wide' if view[1] == 'wide' else 'current')
+    if find_pickup and survey is None and planner.frame is not None and planner.slots:
+        pose, stone = find_pickup()
+        if pose is not None:
+            if not planner.outside_bed((stone.x, stone.y)):
+                raise ValueError('camera pickup overlaps the bed')
+            planner.pickup, planner.camera_pick_pose = stone, pose
+            planner.target = planner.build_target()
+        else:
+            report.update(result='insufficient evidence', missing=['no pickable stone from the pile'])
+            save()
+            return
     report['missing'] = planner.missing()
     if planner.target:
         t = planner.target
@@ -664,11 +676,12 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
 
 def command(argv=None, planning_only=False, *, program='run3', description=__doc__, planner_type=plan2.Planner,
             slot_policies=('easy', 'open'), placement_runner=None, try_next_slot=False, slot_orders=(),
-            wrist_only=False, check_held_view=True):
+            wrist_only=False, check_held_view=True, defaults=None, field_pickup=False):
+    defaults = defaults or {}
     parser = argparse.ArgumentParser(prog=program, description=description)
     parser.add_argument('--view', type=view_spec, action='append',
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
-    parser.add_argument('--marker-xy', type=float, nargs=2, required=True, metavar=('X', 'Y'),
+    parser.add_argument('--marker-xy', type=float, nargs=2, required='marker_xy' not in defaults, metavar=('X', 'Y'),
                         help='plan X Y in mm of the bottom-left of the A3 checkerboard or four-tag pattern')
     parser.add_argument('--pile-model', choices=('paired', 'geometry', 'depth-first'),
                         help='depth-first (default for live runs: highest flat pile area from depth, camera over it, then '
@@ -682,7 +695,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                         help='initial marker view for automatic survey: current or a taught wrist pose')
     parser.add_argument('--pile-view', default='stack_view_high',
                         help='rough taught pile overview for automatic live discovery at this parking')
-    parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
+    parser.add_argument('--joint-mm', type=float, required='joint_mm' not in defaults,
+                        help='required free margin around the stone')
     parser.add_argument('--plan', type=Path, default=REPO / 'vlad' / 'paving_plan.json')
     parser.add_argument('--positions', type=Path, default=POSITIONS)
     parser.add_argument('--handeye', type=Path, help='wrist calibration JSON; use the newly solved file for this session')
@@ -693,13 +707,18 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                         help='automatic discovery: survey and reuse the bed, focus on one slot, or map only')
     parser.add_argument('--bed-coverage', type=float, default=.90,
                         help='fraction of 10 mm cells to measure for the map goal (default .90)')
-    parser.add_argument('--max-views', type=int, help='total exposure limit (session: 22, map: 20, other: 8)')
+    view_limit = 'bed survey exposure limit' if field_pickup else 'total exposure limit'
+    parser.add_argument('--max-views', type=int, help=f'{view_limit} (session: 22, map: 20, other: 8)')
     parser.add_argument('--output', type=Path, default=RUNS / ('plan2' if program == 'run3' else program),
                         help='parent for a new unique run directory')
     if not planning_only:
         parser.add_argument('--live', action='store_true', help='capture live views; generated bed survey moves run automatically')
-        parser.add_argument('--execute', action='store_true',
-                            help='supervised live placement with depth-verified 3D alignment of the held paver')
+        execute_help = ('supervised live placement with depth-verified 3D alignment of the held paver'
+                        if check_held_view else 'supervised live pickup and slide placement')
+        parser.add_argument('--execute', action='store_true', help=execute_help)
+        if field_pickup:
+            parser.add_argument('--preview', dest='execute', action='store_false',
+                                help='find the bed and pickup targets without gripping or placing a paver')
         parser.add_argument('--inspection-view', default='auto',
                             help='auto aims a close wrist view over the slot; or select a taught pose or current')
         parser.add_argument('--inspection-height-mm', type=float, default=INSPECTION_HEIGHT_MM,
@@ -709,10 +728,12 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
     parser.add_argument('--position-tolerance-mm', type=float, default=2.0, help='planar center error limit')
     parser.add_argument('--yaw-tolerance-deg', type=float, default=1.0, help='planar angle error limit')
     parser.add_argument('--height-tolerance-mm', type=float, default=5.0, help='top height error limit across the brick')
+    parser.set_defaults(**defaults)
     a = parser.parse_args(argv)
     if wrist_only and (getattr(a, 'wide_calibration', None) or any(source == 'wide' for _, source in a.view or [])):
         parser.error('this placement mode uses the wrist camera')
     live, execute = getattr(a, 'live', False), getattr(a, 'execute', False)
+    field_pickup = live and field_pickup
     automatic = not a.view
     if a.max_views is None:
         a.max_views = {'session': 22, 'map': 20, 'slot': 8}[a.bed_survey_goal] if automatic else 8
@@ -720,7 +741,7 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
         if not live:
             parser.error('replay requires --view ROLE=SCAN')
         a.view = [('bed', a.bed_view)]
-        if a.bed_survey_goal != 'map':
+        if a.bed_survey_goal != 'map' and not field_pickup:
             if a.max_views < 4:
                 parser.error('reserve at least two bed and two pile views for automatic placement discovery')
             a.view += [('pile', a.pile_view)] + [('close', 'candidate')] * (a.max_views - 2)
@@ -729,6 +750,10 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
     if not 0 < a.bed_coverage <= 1:
         parser.error('bed coverage must be greater than zero and at most one')
     method = a.pile_model or ('depth-first' if live else 'geometry')
+    if field_pickup and method != 'depth-first':
+        parser.error('this live run uses the field depth-first pickup')
+    if field_pickup and any(role in ('pile', 'close') for role, _ in a.view):
+        parser.error('use --pile-view to set the field pickup overview pose')
     policy = a.slot_policy or ('easy' if automatic or 'open' not in slot_policies else 'open')
     if method in ('paired', 'depth-first') and any(source == 'wide' for _, source in a.view):
         parser.error(f'{method} discovery uses wrist views only')
@@ -784,17 +809,31 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                 detector = DepthFirstDetector()
             else:
                 detector = open_detector(directory)
+        find_pickup = None
+        if field_pickup and a.bed_survey_goal != 'map':
+            from . import pick3
+            pickup_detector = pick3.detector()
+            report['pickup_pipeline'] = 'pick3'
+
+            def find_pickup():
+                return pick3.camera_pick(robot, poses, directory, s=settings, det=pickup_detector,
+                                         scan_pose=a.pile_view, box=box,
+                                         grab=lambda name: stable_capture(robot, settings, he, name, directory))
+
         if automatic:
             if a.bed_view != 'current' and a.bed_view not in poses:
                 raise ValueError(f'initial marker pose {a.bed_view!r} missing for this parking')
-            if a.bed_survey_goal != 'map' and a.pile_view not in poses:
-                raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
+        if (find_pickup or (automatic and a.bed_survey_goal != 'map')) and a.pile_view not in poses:
+            raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
         if live:
             robot = connect(sim=False)
             box = run.workspace_box(robot)
             if not box:
                 raise ValueError('live workspace unavailable')
+            if field_pickup and not ask(f'Marker at plan XY ({a.marker_xy[0]:g}, {a.marker_xy[1]:g}) mm, '
+                                        f'joint margin {a.joint_mm:g} mm, gripper empty and observation paths clear? Start observations?'):
+                raise run.Stopped('observation declined')
         planner_options = {'orders': (a.slot,) if a.slot else slot_orders} if slot_orders else {}
         planner = planner_type(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
                                settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy,
@@ -816,7 +855,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
         key = hashlib.sha256(json.dumps(session_identity, sort_keys=True).encode()).hexdigest()
         report.update(started_at=time.time(), bed_session_key=key)
         survey = BedSurvey(he, a.bed_survey_goal, a.bed_coverage, session_key=key) if automatic else None
-        discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live, survey=survey)
+        discover(planner, a.view, acquire, directory, a.max_views, report, save, stationary_retry=live, survey=survey,
+                 find_pickup=find_pickup)
         if report['result'] == 'bed map complete':
             print(f"Bed depth coverage: {report['bed_survey']['measured_percent']}%")
             return 0
