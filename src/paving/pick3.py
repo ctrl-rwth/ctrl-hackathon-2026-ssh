@@ -180,7 +180,8 @@ def higher_spot(close, s: dict, cell: float = 30.0, min_cells: int = 8):
     if not meds:
         return None
     layer = {k: int(round((z - s["layer_top_z"]) / s["layer_pitch"])) for k, z in meds.items()}
-    for top in sorted(set(layer.values()), reverse=True):
+    # only stone layers: a bucket or a person's arm on the pile is no stone to take (29 Nov: bucket on a stack)
+    for top in sorted({lv for lv in layer.values() if lv <= 3}, reverse=True):
         ks = [k for k, lv in layer.items() if lv == top]
         if len(ks) >= min_cells:
             xy = (np.array(ks, float) + 0.5).mean(0) * cell
