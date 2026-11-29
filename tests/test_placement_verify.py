@@ -1,6 +1,7 @@
 """Offline tests for paired placement inspection and supervised retries."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
@@ -88,6 +89,71 @@ def test_depth_inspection_ignores_rgb_and_requires_a_complete_top(change, status
         assert result['offset_xy_mm'] == pytest.approx(change.get('offset', (0, 0)), abs=1.5)
         assert result['offset_yaw_deg'] == pytest.approx(change.get('yaw', 0), abs=.5)
         assert result['offset_height_mm'] == pytest.approx(change.get('height', 0))
+
+
+def sensor_scan(observation, extra):
+    base = np.vstack((observation.B, extra))
+    points = (base - observation.tbc) @ observation.Rbc / 1000
+    calibration = {'T_tool0_cam': {'R': np.eye(3), 't_m': np.zeros(3)},
+                   'lens_fisheye': {'K': observation.K, 'D': observation.D}}
+    return stack.make_scan(observation.img, points, observation.tool, observation.q, calibration)
+
+
+def test_placement_ignores_isolated_depth_spikes_but_keeps_a_small_obstruction():
+    before = scan(STONE, present=False)
+    planner = plan2.Planner({}, (0, 0), Pose(*before.tool, before.q), stack.SITE, 3, LAST_REAL_BOX,
+                            frame=FRAME, target={'stone': 7}, slots=[(STONE, -78)])
+    noisy = sensor_scan(before, [[110, 110, -58], [120, 120, 65], [121, 122, 65], [122, 120, 65]])
+    reference = planner.placement_reference(noisy)
+    assert reference.ground == pytest.approx(-78)
+
+    # A 5 mm raised patch spans four depth samples across the 20 mm cell borders.
+    obstacle = [[x, y, -43] for x in (118, 122) for y in (118, 122)]
+    blocked = sensor_scan(before, obstacle)
+    assert not np.any(blocked.B[:, 2] > -66)  # the pile median alone would erase it
+    with pytest.raises(ValueError, match='slot and its margin are empty'):
+        planner.placement_reference(blocked)
+
+
+@pytest.mark.parametrize(('change', 'tilt', 'expected'), [
+    ({}, False, 'verified'),
+    ({'offset': (6, 0)}, False, 'out of tolerance'),
+    ({'height': 8}, False, 'out of tolerance'),
+    ({}, True, 'out of tolerance'),
+    ({'occluded': True}, False, 'inconclusive'),
+    ({'present': False}, False, 'inconclusive'),
+])
+def test_placement_depth_filter_preserves_real_errors_and_missing_evidence(change, tilt, expected):
+    before = scan(STONE, present=False)
+    after = scan(STONE, **change)
+    if tilt:
+        brick = after.B[:, 2] == 0
+        after.B[brick, 2] = (after.B[brick, 0] - STONE['x_mm']) / 10
+    after = sensor_scan(after, [[100, 160, 12], [110, 170, -13], [90, 165, 120]])
+    reference = plan2.PlacementReference(before, FRAME, STONE, -78)
+    result = reference.measure(after, 2, 1, 5)
+    assert result['status'] == expected
+    assert result['depth_samples_removed'] >= 3
+    if tilt:
+        assert result['tilt_deg'] == pytest.approx(np.degrees(np.arctan(.1)))
+
+
+def test_top_plane_excludes_a_stray_cluster_before_fitting_the_outline():
+    before = scan(STONE, present=False)
+    after = sensor_scan(scan(STONE), [[100, 160, 12], [103, 160, 12], [102, 163, 12]])
+    result = plan2.PlacementReference(before, FRAME, STONE, -78).measure(after, 2, 1, 5)
+    assert result['status'] == 'verified'
+    assert result['top_plane_outliers'] == 3
+
+
+def test_invalid_returns_cannot_fill_missing_depth_coverage():
+    before = scan(STONE, present=False)
+    after = scan(STONE)
+    missing = replace(after, B=np.full_like(after.B, np.nan))
+    reference = plan2.PlacementReference(before, FRAME, STONE, -78)
+    result = reference.measure(missing, 2, 1, 5)
+    assert result['status'] == 'inconclusive'
+    assert result['depth_samples_removed'] == len(missing.B)
 
 
 def test_inspection_rejects_mixed_handeye_calibrations():
@@ -315,7 +381,7 @@ def test_run2_guarded_placement_releases_only_after_seating(tmp_path, monkeypatc
 def test_run2_depth_checks_neighbor_overlap_before_pickup(edge_distance, empty):
     before = scan(STONE, present=False)
     neighbor_y = STONE['y_mm'] + STONE['width_mm'] / 2 + edge_distance
-    before.B = np.vstack([before.B, [STONE['x_mm'], neighbor_y, 0.]])
+    before = sensor_scan(before, [[STONE['x_mm'], neighbor_y, 0.]])
     view = Pose(*before.tool, before.q)
     planner = plan2.Planner({}, (0, 0), view, stack.SITE, 3, LAST_REAL_BOX,
                             frame=FRAME, target={'stone': 7}, slots=[(STONE, -78)])

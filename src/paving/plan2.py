@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import cv2
 import numpy as np
@@ -10,6 +11,9 @@ import numpy as np
 from . import pile_model, plan, stack
 from .robot import Pose
 from .run import FIRST_TOUCH_ABOVE_PRESSED, SET_DOWN_SLOW_MM, Recipe, check_plan
+
+DEPTH_SUPPORT_MM = 7.0
+TOP_PLANE_TOLERANCE_MM = 4.0
 
 
 @dataclass
@@ -173,12 +177,47 @@ def capture_bed(scan, frame, layout, joint):
     return bed_slots(layout, bed_observations(scan, frame, layout, joint))
 
 
+def raw_depth(scan):
+    # Synthetic and older in-memory scans can supply only the base-frame cloud.
+    raw = getattr(scan, 'raw_B', None)
+    return scan.B if raw is None else raw
+
+
+def placement_depth(scan, frame, stone_height):
+    """Reject isolated spikes, preserving locally supported steps and brick edges."""
+    raw = raw_depth(scan)
+    finite = np.isfinite(raw).all(axis=1)
+    local = (raw[finite] - frame.origin) @ frame.axes
+    keep = stack.depth_patch_inliers(local, cell=20.0, keep_mm=8.0, min_samples=8, min_fraction=.7)
+    ordinary = stack.depth_patch_inliers(local, cell=20.0, keep_mm=stone_height + 12,
+                                        min_samples=8, min_fraction=.5)
+    keep &= ordinary
+    if not keep.all():
+        # An isolated height in a dense, consistent patch is likely noise. Use
+        # the raw 3D neighbourhood so a narrow obstacle spanning two patches
+        # can support itself even when the patch median is the bedding height.
+        # Give height more weight so nearby but inconsistent spikes don't agree.
+        points = local.astype(np.float32)
+        points[:, 2] *= 2
+        tree = cv2.flann_Index(points, {'algorithm': 1, 'trees': 1})
+        _, squared_distances = tree.knnSearch(points[~keep], 8, params={'checks': -1})
+        # Very large spikes sometimes form chance triples. Require stronger support
+        # for points separated from the local surface by more than a brick height.
+        support = np.where(ordinary[~keep], squared_distances[:, 2], squared_distances[:, 7])
+        keep[~keep] = support <= DEPTH_SUPPORT_MM**2
+    return local[keep], len(raw) - int(np.count_nonzero(keep))
+
+
 @dataclass
 class PlacementReference:
     scan: stack.Scan
     frame: BedFrame
     stone: dict
     ground: float
+
+    @cached_property
+    def bed_points(self):
+        return placement_depth(self.scan, self.frame, self.stone['height_mm'])[0]
 
     def standoff_mm(self):
         top = self.frame.to_base([self.stone['x_mm'], self.stone['y_mm'],
@@ -193,27 +232,29 @@ class PlacementReference:
         before = self.scan
         if not same_wrist_calibration(before, scan):
             return {**result, 'reason': 'depth captures use different wrist calibrations'}
-        if (not len(scan.B) or not np.isfinite(scan.B).all()
-                or math.dist(scan.tbc, before.tbc) > 5
+        if (math.dist(scan.tbc, before.tbc) > 5
                 or np.trace(before.Rbc.T @ scan.Rbc) < 1 + 2 * math.cos(math.radians(1))):
             return {**result, 'reason': 'depth scan invalid or wrist view moved'}
         stone = self.stone
         xy = np.array([stone['x_mm'], stone['y_mm']])
         dims = np.array([stone['length_mm'], stone['width_mm']])
         expected_z = self.ground + stone['height_mm']
-        local = self.frame.local_points(scan)
+        local, removed = placement_depth(scan, self.frame, stone['height_mm'])
+        result['depth_samples_removed'] = removed
         uv = (local[:, :2] - xy) @ stone_axes(stone['angle_deg'])
         near = np.all(np.abs(uv) <= dims / 2 + 40, axis=1)
         # Exclude bedding and keep relief around the nominal top plane.
         near &= np.abs(local[:, 2] - expected_z) < stone['height_mm'] / 2
-        after_pc = (scan.B[near] - before.tbc) @ before.Rbc
+        camera_bed = (before.tbc - self.frame.origin) @ self.frame.axes
+        bed_to_camera = self.frame.axes.T @ before.Rbc
+        after_pc = (local[near] - camera_bed) @ bed_to_camera
         front = after_pc[:, 2] > 0
         after = local[near][front]
         if len(after) < 60:
             return {**result, 'reason': 'too few depth samples near the expected brick top'}
-        before_pc = (before.B - before.tbc) @ before.Rbc
-        before_z = self.frame.local_points(before)[:, 2]
-        top_pc = (self.frame.to_base([*xy, expected_z]) - before.tbc) @ before.Rbc
+        before_pc = (self.bed_points - camera_bed) @ bed_to_camera
+        before_z = self.bed_points[:, 2]
+        top_pc = (np.array([*xy, expected_z]) - camera_bed) @ bed_to_camera
         if top_pc[2] <= 0:
             return {**result, 'reason': 'slot is behind the reference camera'}
         z0 = depth_at_rays(after_pc[front], before_pc, before_z, top_pc[2])
@@ -221,6 +262,19 @@ class PlacementReference:
         result['new_depth_points'] = len(top)
         if len(top) < 60:
             return {**result, 'reason': 'too little newly raised surface in the depth pair'}
+
+        # Fit a first plane independently of the footprint so a stray return
+        # cannot stretch the bounding rectangle before the plane is verified.
+        top_z = top[:, 2]
+        central = np.abs(top_z - np.median(top_z)) <= 15
+        design = np.column_stack((top[:, :2] - xy, np.ones(len(top))))
+        plane, _, rank, _ = np.linalg.lstsq(design[central], top_z[central], rcond=None)
+        in_plane = np.abs(top_z - design @ plane) <= TOP_PLANE_TOLERANCE_MM
+        plane_points = int(np.count_nonzero(in_plane))
+        result['top_plane_outliers'] = len(top) - plane_points
+        if rank < 3 or plane_points < max(60, .95 * len(top)):
+            return {**result, 'reason': 'raised depth points do not form one reliable top plane'}
+        top = top[in_plane]
 
         (x, y), (length, width), angle = cv2.minAreaRect(top[:, :2].astype(np.float32))
         if length < width:
@@ -235,7 +289,7 @@ class PlacementReference:
             return {**result, 'reason': 'depth coverage has holes across the brick top'}
         a = np.column_stack((aligned, np.ones(len(top))))
         u, v, z = np.linalg.lstsq(a, top[:, 2], rcond=None)[0]
-        if np.percentile(np.abs(top[:, 2] - a @ [u, v, z]), 95) > 4:
+        if np.percentile(np.abs(top[:, 2] - a @ [u, v, z]), 95) > TOP_PLANE_TOLERANCE_MM:
             return {**result, 'reason': 'raised depth points do not form one reliable top plane'}
 
         offset = center - xy
@@ -518,12 +572,23 @@ class Planner:
 
     def placement_reference(self, scan):
         stone, ground = self.placement_slot()
-        points = self.frame.local_points(scan)
-        points = points[np.isfinite(points).all(axis=1)]
-        observed = surface(points, stone, self.joint)
+        reference = PlacementReference(scan, self.frame, stone, ground)
+        observed = surface(reference.bed_points, stone, self.joint)
         if observed is None or abs(observed - ground) > 12:
             raise ValueError('depth reference does not confirm the planned slot and its margin are empty')
-        return PlacementReference(scan, self.frame, stone, observed)
+        # A neighbouring brick can overlap by just one visible depth sample.
+        # Keep returns at plausible neighbouring brick heights near the edge.
+        raw = raw_depth(scan)
+        local = (raw[np.isfinite(raw).all(axis=1)] - self.frame.origin) @ self.frame.axes
+        height = local[:, 2] - observed
+        raised = local[(height > 12) & (height <= stone['height_mm'] + 12), :2]
+        edge_distance = np.abs((raised - [stone['x_mm'], stone['y_mm']]) @ stone_axes(stone['angle_deg']))
+        edge_distance -= np.array([stone['length_mm'], stone['width_mm']]) / 2
+        at_edge = np.all(edge_distance <= self.joint, axis=1) & np.any(edge_distance >= -DEPTH_SUPPORT_MM, axis=1)
+        if np.any(at_edge):
+            raise ValueError('depth reference does not confirm the planned slot and its margin are empty')
+        reference.ground = observed
+        return reference
 
     def correction_target(self, reference, scan, measurement):
         """Grasp the measured brick and put it back at the original seated pose."""
@@ -554,7 +619,8 @@ class Planner:
                 and self.camera_room(scan, place, place_yaw, seat_top[2], measurement)):
             raise ValueError('depth does not show camera housing clearance for the correction')
 
-        local = self.frame.local_points(scan)
+        raw = raw_depth(scan)
+        local = (raw[np.isfinite(raw).all(axis=1)] - self.frame.origin) @ self.frame.axes
         uv = (local[:, :2] - [stone['x_mm'], stone['y_mm']]) @ stone_axes(stone['angle_deg'])
         dims = np.array([stone['length_mm'], stone['width_mm']])
         in_slot = np.all(np.abs(uv) <= dims / 2 + self.joint, axis=1)
@@ -575,14 +641,17 @@ class Planner:
                 & (local[:, 2] <= measurement['top_bed_mm'] + 8))
 
     def camera_room(self, scan, pose, yaw, top_z, lifted=None):
+        # Clearance before a correction still uses every raw return as a possible obstruction.
+        points = raw_depth(scan)
+        points = points[np.isfinite(points).all(axis=1)]
         xy = stack.camera_xy([pose.x, pose.y], yaw, scan.cam_in_tool)
-        uv = (scan.B[:, :2] - xy) @ stone_axes(yaw)
+        uv = (points[:, :2] - xy) @ stone_axes(yaw)
         under = np.all((uv >= -40) & (uv < 40), axis=1)
         if lifted is not None:
-            under &= ~self.brick_points(self.frame.local_points(scan), lifted)
+            under &= ~self.brick_points((points - self.frame.origin) @ self.frame.axes, lifted)
         bins = ((uv[under] + 40) * (3 / 80)).astype(int)
         return (bool(np.all(np.bincount(bins[:, 0] * 3 + bins[:, 1], minlength=9)))
-                and float(scan.B[under, 2].max()) <= top_z - self.settings['camera_room_mm'])
+                and float(points[under, 2].max()) <= top_z - self.settings['camera_room_mm'])
 
 
 def main(argv=None):

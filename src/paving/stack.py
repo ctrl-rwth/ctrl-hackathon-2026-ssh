@@ -108,6 +108,7 @@ class Scan:
     q: tuple
     cam_in_tool: np.ndarray    # camera position in tool0, mm
     name: str = ""
+    raw_B: np.ndarray | None = field(default=None, repr=False)
 
 
 def make_scan(img, P_cam_m, tool_mm, q, handeye: dict, name="") -> Scan:
@@ -115,8 +116,8 @@ def make_scan(img, P_cam_m, tool_mm, q, handeye: dict, name="") -> Scan:
     K, D = np.array(handeye["lens_fisheye"]["K"]), np.array(handeye["lens_fisheye"]["D"], float).reshape(4, 1)
     Rt, tt = quat_to_R(q), np.asarray(tool_mm, float)
     Rbc, tbc = Rt @ Rc, Rt @ tc + tt
-    B = clean_depth((np.asarray(P_cam_m, float) * 1000) @ Rbc.T + tbc)
-    return Scan(img, B, Rbc, tbc, K, D, tt, tuple(float(v) for v in q), tc, name)
+    raw_B = (np.asarray(P_cam_m, float) * 1000) @ Rbc.T + tbc
+    return Scan(img, clean_depth(raw_B), Rbc, tbc, K, D, tt, tuple(float(v) for v in q), tc, name, raw_B)
 
 
 def clean_depth(B, cell=20.0, keep_mm=25.0):
@@ -124,21 +125,29 @@ def clean_depth(B, cell=20.0, keep_mm=25.0):
     100-250 mm too high (a ring 20-28 deg off its axis, 29 Nov live pile); they made flat stones look tilted and
     invented higher neighbours. A patch's median is the real surface while most points in it are right."""
     B = np.asarray(B, float)
-    ok = np.isfinite(B).all(1)
-    if ok.sum() < 50:
-        return B[ok]
-    B = B[ok]
-    keys = np.floor(B[:, :2] / cell).astype(np.int64)
+    B = B[np.isfinite(B).all(axis=1)]
+    if len(B) < 50:
+        return B
+    return B[depth_patch_inliers(B, cell, keep_mm)]
+
+
+def depth_patch_inliers(points, cell, keep_mm, min_samples=1, min_fraction=0.0):
+    """Flag deviations from a patch median only when the patch has enough consistent samples."""
+    if not len(points):
+        return np.ones(0, dtype=bool)
+    keys = np.floor(points[:, :2] / cell).astype(np.int64)
     key = keys[:, 0] * 1_000_003 + keys[:, 1]
     order = np.argsort(key, kind="stable")
-    k, z = key[order], B[order, 2]
+    k, z = key[order], points[order, 2]
     cut = np.flatnonzero(np.diff(k)) + 1
-    med = np.empty(len(k))
+    keep = np.ones(len(k), dtype=bool)
     for a, b in zip(np.r_[0, cut], np.r_[cut, len(k)]):
-        med[a:b] = np.median(z[a:b])
-    keep = np.empty(len(k), bool)
-    keep[order] = np.abs(z - med) <= keep_mm
-    return B[keep]
+        if b - a < min_samples:
+            continue
+        inliers = np.abs(z[a:b] - np.median(z[a:b])) <= keep_mm
+        if min_fraction == 0.0 or np.count_nonzero(inliers) >= min_fraction * (b - a):
+            keep[order[a:b]] = inliers
+    return keep
 
 
 def load_scan(npz: Path, handeye_path: Path | None = None) -> Scan:
