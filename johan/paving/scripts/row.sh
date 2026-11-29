@@ -8,11 +8,14 @@ case $1 in
   2) L=plan_156,plan_158,plan_160,plan_161,plan_155,plan_157,plan_159; S="156:1,-1;158:1,-1;160:1,-1;161:1,-1";;
   3) L=plan_169,plan_171,plan_168,plan_170,plan_172; S="169:1,-1;171:1,-1";;
   4) L=plan_180,plan_182,plan_179,plan_181; S="180:1,-1;182:1,-1;179:-1,-1";;
-  # demo (Johan 29 Nov 11:00), from a cleared bed: eleven upright stones with Dongyoon's slide first (the type that went
-  # in perfectly at 145 and 147), then the four lying ones closed in between them, straight down (by hand if needed).
-  # Sides from the laid neighbours at each stone's turn; they reproduce Dongyoon's tested 147 (1,-1) and 158 (1,0).
-  demo) L=plan_143,plan_145,plan_147,plan_156,plan_158,plan_160,plan_171,plan_169,plan_178,plan_182,plan_180,plan_144,plan_146,plan_148,plan_157
-        S="143:1,-1;145:1,-1;147:1,-1;156:1,0;158:1,0;160:1,0;171:1,0;169:1,0;178:1,0;182:1,0;180:1,0";;
+  # demo (Johan 29 Nov 11:10), from a cleared bed: eleven upright stones with Dongyoon's slide first (the type that went
+  # in perfectly at 145 and 147), then thirteen lying ones row by row. Sides from the laid neighbours at each stone's
+  # turn; they reproduce Dongyoon's tested 147 (1,-1) and 158 (1,0). Lying slots closed in between two upright stones
+  # go straight down (by hand if one does not seat); 179, 181, 183, 190, 192 still have a free side and slide in.
+  demo) L=plan_143,plan_145,plan_147,plan_156,plan_158,plan_160,plan_171,plan_169,plan_178,plan_182,plan_180
+        L=$L,plan_144,plan_146,plan_148,plan_157,plan_159,plan_168,plan_170,plan_172,plan_179,plan_181,plan_183,plan_190,plan_192
+        S="143:1,-1;145:1,-1;147:1,-1;156:1,0;158:1,0;160:1,0;171:1,0;169:1,0;178:1,0;182:1,0;180:1,0"
+        S="$S;179:0,-1;181:0,-1;183:1,-1;190:-1,-1;192:-1,-1";;
   *) echo "row 1-4 or demo"; exit 1;;
 esac
 n=$(echo $L | tr "," "\n" | wc -l); start=${2:-0}
