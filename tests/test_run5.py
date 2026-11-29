@@ -98,7 +98,7 @@ def test_cli_skips_an_unverified_entry_before_pickup(tmp_path, monkeypatch):
     monkeypatch.setattr(run5.run3, 'stable_capture', lambda *_: SimpleNamespace(tool=[-500., -200., 200.], q=pick.q))
     monkeypatch.setattr(run5.run3, 'require_held_camera_view', lambda *_: None)
     monkeypatch.setattr(run5.run3, 'ask', lambda _: True)
-    assert main(['run5', '--live', '--execute', '--bed-view', 'board_view', '--pile-view', 'pile_view',
+    assert main(['run5', 'auto', '--live', '--execute', '--bed-view', 'board_view', '--pile-view', 'pile_view',
                  '--pile-model', 'geometry', '--marker-xy', '0', '0', '--joint-mm', '1',
                  '--handeye', str(calibration), '--positions', str(positions), '--output', str(tmp_path)]) == 0
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())

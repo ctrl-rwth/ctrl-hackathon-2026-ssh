@@ -1,4 +1,6 @@
-"""The fixed demo path and the wrist depth checks used before pickup."""
+"""Placement-only demo tests start with a paver on the gripper."""
+from dataclasses import asdict
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -6,7 +8,10 @@ import numpy as np
 import pytest
 
 from src.paving import plan, plan2, run5, run5_demo, stack
-from src.paving.robot import Pose, RobotError, fake
+from src.paving.robot import Pose, fake
+
+
+SEAT = Pose(166., -738., -293., (.5, .5, -.5, -.5))
 
 
 def test_demo_order_keeps_two_open_sides_with_or_without_plan_144():
@@ -22,49 +27,76 @@ def test_demo_order_keeps_two_open_sides_with_or_without_plan_144():
             cells.update({(x, y): 'filled' for x in range(x0, x1) for y in range(y0, y1)})
 
 
-def test_two_wrist_observations_accept_spikes_and_reject_a_layer_jump():
-    x, y = np.meshgrid(np.arange(-30., 31., 3.), np.arange(-75., 76., 3.))
-    points = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, -164.)))
-    points[::7, 2] += 100.
-    first = SimpleNamespace(B=points, name='first')
-    second = SimpleNamespace(B=points + [0., 0., 4.], name='second')
-    stone = stack.Stone(0., 0., 0., True, -164., 0, -164., 1., yaw=0.)
-    assert run5_demo.verify_pick(stone, first, second, stack.SITE, 0) == [-164., -160.]
-    second.B = points + [0., 0., 78.]
-    with pytest.raises(ValueError, match='disagrees'):
-        run5_demo.verify_pick(stone, first, second, stack.SITE, 0)
-    second.B = points[points[:, 0] > 15.]
-    with pytest.raises(ValueError, match='little or inconsistent support'):
-        run5_demo.verify_pick(stone, first, second, stack.SITE, 0)
-
-
-@pytest.mark.parametrize('blocked', [False, True])
-def test_slide_is_horizontal_at_40_mm_and_release_follows_vertical_seating(monkeypatch, blocked):
-    seat = Pose(166., -738., -293., (.5, .5, -.5, -.5))
-    slide = (*run5_demo.stage_offset(seat, run5_demo.SLOTS[158]), 40.)
-    carry_z = 48.
-    _, _, stage, above, _ = run5_demo.waypoints(seat, slide, carry_z)
+@pytest.mark.parametrize('scenario', ['clear', 'no depth', 'short slide', 'declined', 'short lift'])
+def test_placement_starts_held_and_releases_only_after_vertical_seating(scenario):
+    target, = run5_demo.demo_plan({'plan_158': asdict(SEAT)}, [158])
+    carry_z = target['carry_z']
+    _, _, stage, above, _ = run5_demo.waypoints(SEAT, target['slide'], carry_z)
+    high = SEAT.moved(dz=carry_z-SEAT.z)
+    start = high.moved(dz=-50.)
 
     class Robot(fake.FakeRobot):
         def move(self, pose, **kwargs):
-            if blocked and pose == above:
+            if scenario == 'short slide' and pose == above:
                 pose = pose.moved(dx=3.)
+            if scenario == 'short lift' and pose == high:
+                pose = pose.moved(dz=-3.)
             return super().move(pose, **kwargs)
 
-    robot = Robot(start=seat.moved(dz=carry_z-seat.z), time_scale=0., verbose=False, limits=run5_demo.REPLAY_BOX)
+    robot = Robot(start=start, time_scale=0., verbose=False, limits=run5_demo.REPLAY_BOX)
     robot.vacuum(True)
-    monkeypatch.setattr(run5_demo.time, 'sleep', lambda _: None)
-    options = dict(slide=slide, slow_descent_mm=40., before_descent=lambda: None, before_release=lambda: None,
-                   confirm=lambda _: True)
-    args = (robot, seat.x, seat.y, seat.z-run5_demo.run.FIRST_TOUCH_ABOVE_PRESSED, seat.q, seat.conf)
-    if blocked:
-        with pytest.raises(RobotError, match='slide horizontally'):
-            run5_demo.set_down(*args, **options)
-        assert ('vacuum', False) not in robot.log
-        assert robot.pose() == above.moved(dx=3.)
+    robot.log.clear()
+
+    def confirm(prompt):
+        return not (scenario == 'declined' and 'horizontal path' in prompt)
+
+    def capture(name):
+        quality = 'inconclusive' if scenario == 'no depth' else 'for visual review'
+        return {'name': name, 'status': quality}
+
+    report = run5_demo.execute_held(robot, target, run5_demo.REPLAY_BOX, confirm, capture, sleep=lambda _: None)
+    assert ('vacuum', True) not in robot.log
+    if scenario in ('clear', 'no depth'):
+        assert report['result'] == 'done' and not report['suction_left_on']
+        release = robot.log.index(('vacuum', False))
+        assert robot.log[release-3:release] == [('move', stage, 5., True), ('move', above, 5., True),
+                                               ('move', SEAT, 5., True)]
+        assert stage.z == above.z == SEAT.z + 40.
+        assert (above.x, above.y) == (SEAT.x, SEAT.y)
+        assert report['wrist'][0]['status'] == capture('before')['status']
     else:
-        run5_demo.set_down(*args, **options)
-        assert robot.log[-4:] == [('move', stage, 5., True), ('move', above, 5., True),
-                                  ('move', seat, 5., True), ('vacuum', False)]
-        assert stage.z == above.z == seat.z + 40.
-        assert (above.x, above.y) == (seat.x, seat.y)
+        assert report['result'] == 'stopped' and report['suction_left_on']
+        assert ('vacuum', False) not in robot.log
+        if scenario == 'short lift':
+            assert len(robot.log) == 1
+        elif scenario == 'declined':
+            assert robot.pose() == stage
+        else:
+            assert robot.pose() == above.moved(dx=3.)
+
+
+def test_wrist_coverage_uses_spatial_support_on_the_placement_patch():
+    target, = run5_demo.demo_plan({'plan_158': asdict(SEAT)}, [158])
+    x, y = np.meshgrid(np.arange(50., 270., 3.), np.arange(-855., -625., 3.))
+    points = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, -430.)))
+    points[::7, 2] += 100.
+    scan = SimpleNamespace(B=points, name='bed')
+    evidence = run5_demo.wrist_evidence(scan, target, stack.SITE)
+    assert evidence['supported_regions'] == 18
+    assert evidence['median_surface_z_mm'] == -430.
+    scan.B = np.empty((0, 3))
+    assert run5_demo.wrist_evidence(scan, target, stack.SITE)['status'] == 'inconclusive'
+
+
+def test_run5_simulates_both_seats_with_only_taught_placement_poses(tmp_path):
+    from src.paving.__main__ import main
+
+    positions = tmp_path / 'positions.json'
+    positions.write_text(json.dumps({'plan_158': asdict(SEAT), 'plan_157': asdict(SEAT.moved(dx=-80.))}))
+    assert main(['run5', '--simulate', '--two', '--positions', str(positions), '--output', str(tmp_path)]) == 0
+    for order in [158, 157]:
+        report_path = next(tmp_path.glob(f'sim-*/plan_{order}/motion.json'))
+        report = json.loads(report_path.read_text())
+        assert report['result'] == 'done'
+        commands = json.loads(report_path.with_name('commands.json').read_text())
+        assert [command for command in commands if command[0] == 'vacuum'] == [['vacuum', False]]

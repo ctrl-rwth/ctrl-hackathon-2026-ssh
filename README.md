@@ -16,7 +16,7 @@ python3 scripts/paving.py row row_pick row_place --dry-run
 
 The row dry run uses locally taught poses in `data/site/positions.json`. The plan command also needs a plan JSON and the bed-to-robot calibration. [Site data and run outputs](data/README.md)
 
-`run5` stages a held paver in open space and slides it toward an already laid edge or corner. It uses the green and yellow plan to leave tight slots for manual fitting. [Run 5 commands and field notes](docs/run2.md#run-5-open-front-slide-in)
+`run5` places an already-held paver at a taught open slot. It slides toward the laid edge and then lowers vertically to seat the paver. [Run 5 commands and field notes](docs/run2.md#run-5-open-front-slide-in)
 
 For real status or a supervised test, use the computer connected to ABB MGMT over Ethernet. Set the controller address and authorized login in the ignored `scripts/.env` using [the example config](scripts/.env.example), or point `ROBOT_ENV_FILE` at a separate local configuration. The shared Mac already has its login at `scripts/.env`.
 
