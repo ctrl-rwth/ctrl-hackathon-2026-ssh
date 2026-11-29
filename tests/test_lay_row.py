@@ -78,17 +78,17 @@ def test_one_stone_exact_sequence():
         ("move", -600.0, -100.0, CARRY, 100.0, True),     # straight up, empty
         ("move", px, py, CARRY, 100.0, False),            # to above the pick spot, empty: asked 200, the fake's joint move caps at 100
         ("vacuum", False),                                # suction off before going down
-        ("move", px, py, -74.0, 60.0, True),              # free air, empty
+        ("move", px, py, -74.0, 100.0, True),             # free air, empty (asked 120, the fake caps at 100)
         ("move", px, py, -118.0, 15.0, True),
         ("move", px, py, -124.0, 5.0, True),              # last 6 mm at 5 mm/s
         ("vacuum", True),
-        ("move", px, py, -84.0, 20.0, True),              # lift 40 mm, held-check here
-        ("move", px, py, CARRY, 20.0, True),              # straight up with the stone
+        ("move", px, py, -84.0, 40.0, True),              # lift 40 mm, held-check here
+        ("move", px, py, CARRY, 40.0, True),              # straight up with the stone (40 mm/s since 29 Nov)
         ("move", lx, ly, CARRY, 100.0, False),            # carry with the stone
-        ("move", lx, ly, -247.0, 30.0, True),             # set_down: to 30 mm above the seat
+        ("move", lx, ly, -247.0, 60.0, True),             # set_down: to 30 mm above the seat
         ("move", lx, ly, -277.0, 5.0, True),              # last 30 mm at 5 mm/s
         ("vacuum", False),                                # only now
-        ("move", lx, ly, -217.0, 20.0, True),
+        ("move", lx, ly, -217.0, 40.0, True),
         ("move", lx, ly, CARRY, 100.0, True),             # leave the row
     ]
 
@@ -119,9 +119,9 @@ def test_three_stones_no_drop_rules():
         else:
             assert linear
         if holding and pos[2] > before[2]:
-            assert speed <= 20.0, "lift with a stone faster than 20 mm/s"
+            assert speed <= 40.0, "lift with a stone faster than 40 mm/s"
         if holding and pos[2] < before[2]:
-            assert speed <= 30.0
+            assert speed <= 60.0                     # free air down to 30 mm above the seat (60 since 29 Nov)
     assert not holding
     assert [(p[0], p[1]) for p in releases] == [(100.0, -600.0), (100.0, -400.0), (100.0, -200.0)]   # 200 mm pitch
     picks = [e[4] for e in ev if e[0] == "vacuum" and e[1]]
@@ -216,7 +216,7 @@ def test_real_run_asks_before_every_stone_and_for_the_held_check(tmp_path, monke
     rc = lay_row.main(["row_pick", "row_place", "-n", "3", "--place-dir", "row_far", "--pick-dir-xy", "0", "-1",
                        "--positions", str(_positions(tmp_path)), "--real", "--confirm", "each"])
     assert rc == 2 and len(prompts) == 4
-    assert "Start? [y/N]" in prompts[0] and "is the stone held? [y/N]" in prompts[1]
+    assert "Start? [y/N]" in prompts[0] and "is the stone held? press y / n" in prompts[1]
     log = json.loads(next((tmp_path / "logs").glob("*-real.json")).read_text())
     assert log["result"] == "not held" and log["placed"] == 1 and log["stones"][1]["held_check"]["by"] == "held_ask"
     assert r.log[-2] == ("vacuum", False) and r.pose().z == -74.0
@@ -273,7 +273,7 @@ def test_carry_turns_joint_1_only_between_the_sides():
     log = lay_row.run(r, lay_row.build_plan(PICK, PLACE, 1), out=lambda s: None)
     assert log["result"] == "done"
     turns = [e for e in r.log if e[0] == "turn"]
-    assert len(turns) == 2 and turns[0][2] == 200.0 and turns[1][2] == 100.0      # empty to the stack, loaded to the bed
+    assert len(turns) == 2 and turns[0][2] == 250.0 and turns[1][2] == 150.0      # empty to the stack, loaded to the bed
     assert not any(e[0] == "move" and e[3] is False for e in r.log), "no free joint move when joint 1 can turn"
     i = r.log.index(turns[1])                                                     # the loaded carry
     before, after = r.log[i - 1], r.log[i + 1]

@@ -132,8 +132,9 @@ class Stopped(RuntimeError):
 
 # ---------------------------------------------------------------- held-check (pluggable: fn(robot, info) -> bool)
 def held_ask(robot, info) -> bool:
-    """Operator answers. Anything but y counts as NOT held."""
-    return input(f"stone {info['stone']}: is the stone held? [y/N] ").strip().lower() == "y"
+    """Operator answers with ONE key (y = held), earlier typing thrown away first. Anything but y = NOT held."""
+    from .place_teach import held_key
+    return held_key(robot, info)
 
 
 def held_auto(robot, info) -> bool:
@@ -464,10 +465,12 @@ def main(argv=None) -> int:
                     help="diagonal set-down: lower the stone at seat + (DX, DY) base mm down to DZ above the seat in free "
                          "space, then slide it diagonally into the slot; learn the numbers from a hand demonstration with "
                          "scripts/paving.py learn-slide")
-    ap.add_argument("--placer", choices=["straight", "run5"], default="straight",
+    ap.add_argument("--placer", choices=["straight", "run5", "mixed"], default="straight",
                     help="set-down: straight = down onto the taught seat (or --slide); run5 = Dongyoon's slide-in "
                          "(stage 25 mm out on the open sides, lower to 40 mm above the bedding, slide, lower; asks the "
-                         "operator before each step and before release; run5_demo.place_paver)")
+                         "operator before each step and before release; run5_demo.place_paver); mixed = run5 diagonal "
+                         "for the slots in --open-sides, straight down for the others, untaught slots predicted from the "
+                         "bed fit, and a failed set-down is taught by hand and saved (place_teach.py)")
     ap.add_argument("--open-sides", default="",
                     help="run5 placer: open sides per slot, e.g. '158:1,0;146:1,-1' (+1/-1 along the slot's x/y axis); "
                          "158, 157 and 147 are known from run5_demo.SLOTS")
@@ -530,7 +533,8 @@ def main(argv=None) -> int:
 
     store = json.loads(a.positions.read_text()) if a.positions.exists() else {}
     pick = load_pose(store, a.pick).moved(dz=a.pick_z_offset)
-    place = load_pose(store, a.place).moved(dz=a.place_z_offset)
+    # mixed placer: PLACE is only a label when it is not taught (the seats come from --place-list)
+    place = (load_pose(store, a.place).moved(dz=a.place_z_offset) if a.placer != "mixed" or a.place in store else None)
     place_dir = (direction(place, toward=load_pose(store, a.place_dir)) if a.place_dir else
                  direction(place, xy=a.place_dir_xy) if a.place_dir_xy else (0.0, 0.0))
     pick_dir = (direction(pick, toward=load_pose(store, a.pick_dir)) if a.pick_dir else
@@ -538,8 +542,21 @@ def main(argv=None) -> int:
     if a.pick_from_camera and pick_dir == (0.0, 0.0):
         pick_dir = (0.0, 1.0)   # not used: the camera chooses every pick
     recipe = Recipe(carry_speed=a.carry_speed, slide=tuple(a.slide) if a.slide else None)
-    places = ([load_pose(store, n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
-              if a.place_list else None)
+    seats = None
+    if a.placer == "mixed":
+        if not a.place_list:
+            ap.error("--placer mixed needs --place-list")
+        if a.learn_place:
+            ap.error("--placer mixed and --learn-place both replace the set-down: use one")
+        from .place_teach import Seats
+        seats = Seats(a.positions)
+        places = [seats.pose(n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
+        place = place or places[0]
+        print("seats: " + ", ".join(f"{n.strip()} {'taught' if seats.taught(n.strip()) else 'predicted'}"
+                                     for n in a.place_list.split(",") if n.strip()))
+    else:
+        places = ([load_pose(store, n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
+                  if a.place_list else None)
     picks = None
     if a.pick_grid:
         if a.pick_from_camera:
@@ -647,6 +664,17 @@ def main(argv=None) -> int:
                 done["i"] += 1
             hooks = dict(place_held=run5_set_down)
             print("placer run5: slides " + ", ".join(f"{names[i]} {tuple(round(v) for v in s)}" for i, s in slides.items()))
+        if a.placer == "mixed":
+            from . import place_teach
+            sides = {}
+            for item in (s for s in a.open_sides.split(";") if s.strip()):
+                k, v = item.split(":")
+                sides[int(k)] = tuple(int(float(c)) for c in v.split(","))
+            names = [n.strip() for n in a.place_list.split(",") if n.strip()]
+            events = []
+            hooks = dict(place_held=place_teach.make_placer(box, names, places, seats, sides, events=events))
+            print("placer mixed: " + ", ".join(f"{n} {'diagonal ' + str(sides[place_teach.slot_number(n)]) if place_teach.slot_number(n) in sides else 'straight down'}"
+                                               for n in names[a.start:a.start + a.stones]))
         if a.learn_place:
             if not a.place_list:
                 print("--learn-place needs --place-list (the taught slots are the truth)"); return 1
@@ -658,6 +686,12 @@ def main(argv=None) -> int:
         log = run(robot, plan, recipe, held_check, confirm, log_path,
                   meta={"robot": kind, "args": {k: str(v) for k, v in vars(a).items()}},
                   pick_provider=pick_provider, box=box, **hooks)
+        if a.placer == "mixed" and events:     # how every slot went: seated by itself or taught by hand (+ shift)
+            log["placing"] = events
+            log_path.write_text(json.dumps(log, indent=1, default=str))
+            for ev in events:
+                print(f"  {ev['slot']}: " + (f"taught by hand, {ev['shift_mm']} mm off" if ev.get("taught_by_hand")
+                                            else f"{ev['how']}, seated by itself"))
         print(f"{log['placed']} of {len(plan)} stones placed, result: {log['result']}; log {log_path}")
         return 0 if log["result"] == "done" else 2
     finally:
