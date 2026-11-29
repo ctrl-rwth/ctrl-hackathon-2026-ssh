@@ -1,3 +1,8 @@
+Nick's Run2 experiment
+
+The editable Run2 project is in src/. See src/README.txt for a saved-scan
+replay command and a plain-English guide to every gripper setting.
+
 Phone vision prototype
 
 The first photo shows the paving bed. The second shows the supply stack.
