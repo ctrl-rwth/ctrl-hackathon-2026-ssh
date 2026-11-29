@@ -281,5 +281,10 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
             pk = stack.pick_pose(st, ref, s)
             out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "
                 f"turned {st.yaw:.1f} deg")
+            if getattr(st, "checks", {}).get("turned_180"):
+                # turn the wrist up here, straight above the stone, not low over the pile during the carry
+                here = robot.pose()
+                out("  gripper turned 180 deg: turning it high above the stone first")
+                robot.move(Pose(pk.x, pk.y, here.z, pk.q, pk.conf), speed=60, linear=True)
             return pk, st
     return None, None
