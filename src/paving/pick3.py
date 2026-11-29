@@ -162,6 +162,13 @@ def choose(det, close, s: dict, out=print, skip=()):
     for pose in stone_poses(det, close):
         if any(math.dist(pose["centre_xy_mm"], xy) < 60 for xy in skip):
             continue
+        far_row = pose["centre_xy_mm"][1] < s.get("pick_min_y_mm", -1e9)
+        if far_row and "far_row_shift_mm" not in s:
+            # 29 Nov (Johan): the third row of the pile (base y about -320) grips off centre: not picked until taught
+            out(f"  stone ({pose['centre_xy_mm'][0]:.0f}, {pose['centre_xy_mm'][1]:.0f}): third row of the pile, not picked")
+            continue
+        if pose["centre_xy_mm"][1] > s.get("pick_max_y_mm", 1e9):
+            continue                                       # teaching the third row: only stones there
         # a higher neighbour only matters where the gripper goes (short ends, camera, wrist, more than one layer at the
         # long sides): sweep_blocked checks that; the blanket ring check refused most of the pile on 29 Nov 09:45
         st = pile_model.qualify(close, pose, {**s, "higher_ring_check": False})
@@ -171,6 +178,11 @@ def choose(det, close, s: dict, out=print, skip=()):
         off = pose["top_z_mm"] - (s["layer_top_z"] + st.layer * s["layer_pitch"])
         if st.ok and abs(off) > 20:      # lying between two layers: the layer-based press height would miss it
             st.ok, st.reason = False, f"top is {off:+.0f} mm off its layer (loose or tilted stone)"
+        if st.ok and far_row:
+            # the third row's own correction, taught by hand (the camera reads stones there a few mm off)
+            dx, dy = s["far_row_shift_mm"]
+            st.x, st.y = st.x + dx, st.y + dy
+            st.checks["far_row_shift_mm"] = [dx, dy]
         if st.ok:
             blocked = sweep_blocked(close, st, s)
             if blocked:
