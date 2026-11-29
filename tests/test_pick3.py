@@ -136,3 +136,16 @@ def test_wrist_side_refuses_a_small_higher_patch_and_an_unseen_side(monkeypatch)
     assert "wrist" in pick3.sweep_blocked(close, st, s)
     close, st, s, _ = _sweep_scene(wrist_seen=0.5)                                      # half the zone not seen
     assert "seen by the camera" in pick3.sweep_blocked(close, st, s)
+
+
+def test_higher_spot_finds_the_highest_layer_patch():
+    import numpy as np
+    from types import SimpleNamespace
+    s = {"layer_top_z": -164.0, "layer_pitch": 78.0}
+    xs, ys = np.meshgrid(np.arange(-1000, -700, 5.0), np.arange(-500, -200, 5.0))
+    z = np.full(xs.shape, -168.0)
+    high = (xs > -900) & (xs < -800) & (ys > -480) & (ys < -380)      # a stone two layers up
+    z[high] = -8.0
+    close = SimpleNamespace(B=np.c_[xs.ravel(), ys.ravel(), z.ravel()])
+    x, y, layer = pick3.higher_spot(close, s)
+    assert layer == 2 and abs(x + 850) < 20 and abs(y + 430) < 20

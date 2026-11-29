@@ -25,6 +25,7 @@ from . import pile_model, stack
 from .robot import Pose
 
 SAFE_Z = 300.0   # tool z before any joint move toward the pile
+MAX_REACH_MM = 1100.0   # stone centre from the base: grabs at 974-1013 mm worked on 29 Nov; 1072 mm hit a stack
 WRIST_CELL_MM = 20.0                              # wrist-side check: patch size
 WRIST_ZONE_CELLS = (120 / 20) * (240 / 20)        # the zone is 120 mm deep (110-230 behind the tool) x 240 mm wide
 WRIST_HIGH_CELLS = 4                              # this many higher patches (16 cm2) = something solid stands there
@@ -136,6 +137,8 @@ def choose(det, close, s: dict, out=print, skip=()):
             continue
         st = pile_model.qualify(close, pose, s)
         x, y = pose["centre_xy_mm"]
+        if st.ok and math.hypot(x, y) > MAX_REACH_MM:
+            st.ok, st.reason = False, f"farther than {MAX_REACH_MM:.0f} mm from the base: too far out"
         off = pose["top_z_mm"] - (s["layer_top_z"] + st.layer * s["layer_pitch"])
         if st.ok and abs(off) > 20:      # lying between two layers: the layer-based press height would miss it
             st.ok, st.reason = False, f"top is {off:+.0f} mm off its layer (loose or tilted stone)"
@@ -160,6 +163,29 @@ def offline_pick(far, close, store: dict, s: dict | None = None, det=None, out=p
     s = s or stack.site()
     st = choose(det or detector(), close, s, out)
     return stack.pick_pose(st, reference(store, s), s) if st is not None else None
+
+
+def higher_spot(close, s: dict, cell: float = 30.0, min_cells: int = 8):
+    """Where the highest layer in a close view is: (x, y, layer) of the middle of its patches, or None.
+    Used when every stone in a close view was refused: the higher stone that blocks them is taken off first."""
+    B = getattr(close, "B", None)
+    if B is None or len(B) < 200:
+        return None
+    B = np.asarray(B, float)
+    keys = np.floor(B[:, :2] / cell).astype(int)
+    cells = {}
+    for k, z in zip(map(tuple, keys), B[:, 2]):
+        cells.setdefault(k, []).append(z)
+    meds = {k: float(np.median(v)) for k, v in cells.items() if len(v) >= 5}
+    if not meds:
+        return None
+    layer = {k: int(round((z - s["layer_top_z"]) / s["layer_pitch"])) for k, z in meds.items()}
+    for top in sorted(set(layer.values()), reverse=True):
+        ks = [k for k, lv in layer.items() if lv == top]
+        if len(ks) >= min_cells:
+            xy = (np.array(ks, float) + 0.5).mean(0) * cell
+            return float(xy[0]), float(xy[1]), top
+    return None
 
 
 def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None = None, det=None, out=print,
@@ -188,14 +214,27 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
     else:
         areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
         out(f"{len(areas)} flat areas on the pile")
-    for area in areas[:tries]:
+    areas, extra = list(areas[:tries]), 0
+    while areas:
+        area = areas.pop(0)
         look = stack.close_look_pose(dict(x=area["x"], y=area["y"], angle=0.0, long_y=True), ref, s, far.cam_in_tool)
         if box is not None and not all(box[k][0] <= getattr(look, k) <= box[k][1] for k in "xyz"):
             out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
             continue
         out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
         robot.move(look, speed=120, linear=True)
-        st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out, skip)
+        close = grab(f"close_{area['x']:.0f}_{area['y']:.0f}")
+        st = choose(det, close, s, out, skip)
+        if st is None and extra == 0:
+            # 29 Nov (Johan): when higher stones block every pick here, take the higher stone off first: look again,
+            # centred on it, so it is fully seen and on the top layer of that view
+            spot = higher_spot(close, s)
+            if (spot is not None and math.hypot(spot[0] - area["x"], spot[1] - area["y"]) > 60
+                    and math.hypot(spot[0], spot[1]) <= MAX_REACH_MM + 100):
+                extra = 1
+                out(f"  every stone here is blocked: look again at the higher stones around ({spot[0]:.0f}, {spot[1]:.0f}), "
+                    f"layer {spot[2]:+d}")
+                areas.insert(0, dict(x=spot[0], y=spot[1]))
         if st is not None:
             pk = stack.pick_pose(st, ref, s)
             out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "
