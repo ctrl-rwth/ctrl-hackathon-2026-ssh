@@ -220,7 +220,8 @@ def stone_planes(model, scan, P, uv, u):
 class DepthFirstDetector:
     """Plan2 pile detector: stage 1 from depth only, stage 2 with the model over the chosen region."""
 
-    def __init__(self, device=None):
+    def __init__(self, device=None, *, cup_offset=None):
+        self.cup_offset = CUP_OFFSET if cup_offset is None else cup_offset
         self.model = pile_model.Detector(device)
 
     def propose(self, scan, plane_z):
@@ -269,7 +270,7 @@ class DepthFirstDetector:
             rooms = {}
             if cam_in_tool is not None:
                 for y in (yaw, yaw + 180 if yaw < 0 else yaw - 180):
-                    spot = stack.camera_xy(stack.tool_xy(cb[:2], y, CUP_OFFSET), y, cam_in_tool)
+                    spot = stack.camera_xy(stack.tool_xy(cb[:2], y, self.cup_offset), y, cam_in_tool)
                     under = stack._box_mask(close.B[:, :2], spot, (80, 80), y)
                     rooms[y] = None if under.sum() < 15 else float(np.percentile(close.B[under, 2], 95))
                 known = {y: z for y, z in rooms.items() if z is not None}

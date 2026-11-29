@@ -14,6 +14,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+RUN2_CONFIG = ROOT / 'src/paving/run2_config'
 STAGES = (
     ('Perception', 6, 'Bed: capture 5–8 wrist views from different X/Y positions, plus lower inspection views. Pile: save an overview and a close RGB-D view of the same marked top brick. Score the bed corner and pile pose independently.'),
     ('Planning', 3, 'Save Run2 preview and pile/close scan names. Identify the same marked stone and slot, check fit and review the whole path.'),
@@ -68,7 +69,7 @@ def prepare(a):
     data = Path(os.environ.get('PAVING_DATA_DIR', ROOT / 'data')).resolve()
     state = dict(minutes=a.minutes, started=None, results=[], marker_xy=xy, joint=gaps,
                  center=center, angle=angle, step=step, python=sys.executable,
-                 data=str(data), positions=str(Path(os.environ.get('PAVING_POSITIONS', data/'site/positions.json')).resolve()),
+                 data=str(data),
                  bed_view=a.bed_view, pile_view=a.pile_view, inspection_view=a.inspection_view)
     a.folder.mkdir(parents=True, exist_ok=False)
     save(a.folder, state)
@@ -79,8 +80,8 @@ def prepare(a):
 
 
 def command_card(folder, s):
-    # Freeze site paths and interpreter selected on the robot-connected laptop.
-    base = ['env', 'PAVING_DATA_DIR=' + s['data'], 'PAVING_POSITIONS=' + s['positions'],
+    # Use this session's explicit wrist calibration and the checkout's Run2 profile.
+    base = ['env', 'PAVING_DATA_DIR=' + s['data'],
             s['python'], str(ROOT / 'scripts/paving.py')]
     options = ['run2', '--live', '--handeye', str(folder/'handeye.json'), '--marker-xy', *map(str, s['marker_xy']), '--joint-mm', str(s['joint'][0]),
                '--position-tolerance-mm', str(s['center']), '--yaw-tolerance-deg', str(s['angle'])]
@@ -157,9 +158,8 @@ def compare_pick(folder, far, close):
 
 def check(s):
     problems = []
-    data = Path(s['data'])
-    poses_path = Path(s['positions'])
-    settings_path = data/'site/stack.json'
+    poses_path = RUN2_CONFIG / 'positions.json'
+    settings_path = RUN2_CONFIG / 'stack.json'
     settings = json.loads(settings_path.read_text()) if settings_path.is_file() else {}
     poses = json.loads(poses_path.read_text()) if poses_path.is_file() else {}
     for name in {s['pile_view'], settings.get('ref_pose', 'row_pick')}:
@@ -167,9 +167,9 @@ def check(s):
             problems.append(f'missing taught reference/view {name!r} in {poses_path}')
     if s['inspection_view'] not in ('auto', 'current') and s['inspection_view'] not in poses:
         problems.append(f'missing inspection pose {s["inspection_view"]}')
-    for filename in ('handeye.json', 'o3r_port0_rgb_info.json'):
-        if not any((p/filename).is_file() for p in (data/'site', ROOT/'johan/paving/calibration')):
-            problems.append(f'missing camera calibration {filename}')
+    for filename in ('stack.json', 'handeye.json', 'wrist_rgb.json'):
+        if not (RUN2_CONFIG / filename).is_file():
+            problems.append(f'missing Run2 input {RUN2_CONFIG / filename}')
     if not (ROOT/'vlad/paving_plan.json').is_file():
         problems.append('missing digital layout')
     # Use the exact interpreter on the command card. Check imports without opening devices.
@@ -181,7 +181,7 @@ def check(s):
         if r.returncode:
             detail = (r.stderr or r.stdout).strip().splitlines()
             problems.append(f'{label}: {detail[-1] if detail else r.returncode}')
-        elif label == 'run2 launcher' and '--position-tolerance-mm' not in r.stdout:
+        elif label == 'run2 launcher' and '--config-dir' not in r.stdout:
             problems.append('robot laptop has an older run2 CLI; sync the checkout')
     if problems:
         print('Local preflight needs attention:\n  ' + '\n  '.join(problems))

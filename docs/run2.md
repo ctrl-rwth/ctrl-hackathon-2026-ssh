@@ -2,6 +2,12 @@
 
 **28 November 2026.** Use this runbook to test the [camera-guided paving plan](plan2.md). The recorded-scan commands below work in the shared checkout today. The shared launcher now exposes `plan2` for recorded views and `run2` for replay, supervised live camera discovery and one optional placement. The physical procedure below still needs commissioning on the robot.
 
+### Run2 settings
+
+Run2 and Plan2 read the versioned [Run2 profile](../src/paving/run2_config/stack.json) beside the source. The folder also holds the taught poses, wrist hand-eye calibration and wrist RGB lens geometry. Edit that folder in the shared checkout and deploy it with the code to standalone laptops. A mounted shared profile can be selected explicitly with `--config-dir PATH`. The existing `--positions`, `--handeye` and `--plan` flags select explicit inputs. Use the matching calibration for a remounted camera or an older recording. A recording with a camera sidecar uses its capture-time calibration.
+
+The shared baseline places the cup row 30 mm across and 0 mm along the stone, and requires 30 mm of clearance below the stone top under the camera. Run2 uses the same offset for wrist orientation, grip qualification and the commanded pose. The pick flange height is the detected top plus 45 mm (reference press −119 mm minus reference top −164 mm). This vertical offset is independent of the horizontal offset. Run2 prints the active settings before connecting and stores the effective values, source paths and file hashes in `report.json` with input copies in `inputs/`. The live controller supplies the permitted workspace.
+
 ### Start each fresh robot session
 
 1. Park the Husky and leave it parked. Use the **already-paved inside corner** identified as the plan origin. Fix the landscape A3 ChArUco sheet flat on the laid brick tops, with its caption below the pattern. Align its right and up directions with plan X and Y. Place the **bottom-left corner of the printed checkerboard** at the origin for `--marker-xy 0 0`. If the white paper margin prevents that placement, measure the actual X/Y offset and use it instead. Keep this sheet fixed for calibration and the entire survey.

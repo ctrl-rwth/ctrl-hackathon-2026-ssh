@@ -1,5 +1,6 @@
 """Automatic wrist view planning and the measured-bed/pile boundary."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -58,7 +59,13 @@ def test_auto_cli_confirms_slot_before_pile_and_aims_own_close(tmp_path, monkeyp
             assert far is pile and near is close and candidates == [candidate]
             return [dict(id=6, reason='ambiguous depth')]
 
-    monkeypatch.setattr(pile_runtime, 'open_detector', lambda folder, kind='paired': Detector())
+    def open_detector(folder, kind, *, cup_offset):
+        assert kind == 'depth-first'
+        assert cup_offset == {'out_mm': 30.0, 'along_mm': 0.0}
+        return Detector()
+
+    monkeypatch.setattr(pile_runtime, 'open_detector', open_detector)
+    monkeypatch.setattr(stack, 'site', lambda: pytest.fail('Run2 read legacy site settings'))
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: layout)
     monkeypatch.setattr(run2, 'connect', lambda sim: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(run2.run, 'workspace_box', lambda robot: {k: [-1500, 1500] for k in 'xyz'})
@@ -82,6 +89,9 @@ def test_auto_cli_confirms_slot_before_pile_and_aims_own_close(tmp_path, monkeyp
     assert seen == [('bed','current'), ('bed','adaptive-survey'),
                     ('pile','stack_view_high'), ('close','candidate')]
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
+    assert report['settings']['camera_room_mm'] == 30
+    assert report['inputs']['positions.json']['file'] == str(poses)
+    assert (next(tmp_path.glob('live-*')) / 'inputs' / 'positions.json').read_bytes() == poses.read_bytes()
     assert report['views'][-1]['rejections'] == ['pile #6: ambiguous depth']
     assert report['bed_model']['views'] == 2
     assert report['bed_survey']['confirmed_orders'] == [2]
@@ -185,3 +195,36 @@ def test_session_map_reused_after_anchor_check_and_failed_motion_invalidates_slo
     fourth.frame.origin[0] += 20
     BedSurvey({}, 'session', .5, session_key=key).restore(fourth, next_dir)
     assert not fourth.bed_evidence
+
+
+def test_run2_profile_missing_stops_before_controller(tmp_path, monkeypatch):
+    monkeypatch.setattr(run2, 'connect', lambda **kw: pytest.fail('connected with a missing Run2 profile'))
+    assert run2.main(['--live', '--view', 'bed=current', '--config-dir', str(tmp_path / 'missing'),
+                      '--output', str(tmp_path), '--marker-xy', '0', '0', '--joint-mm', '3']) == 2
+    report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
+    assert report['result'] == 'stopped'
+    assert 'stack.json' in report['error']
+
+
+def test_mac_depth_worker_receives_run2_offset_and_camera_geometry(tmp_path, monkeypatch):
+    from src.paving import pile_depth_first
+
+    offset = {'out_mm': 33, 'along_mm': 4}
+    scan, _ = scene()
+    scan.cam_in_tool = np.array([0., 20., 30.])
+    monkeypatch.setattr(pile_depth_first.pile_model, 'Detector', lambda device: None)
+
+    def match(detector, far, close, candidates):
+        assert detector.cup_offset == offset
+        np.testing.assert_array_equal(close.cam_in_tool, scan.cam_in_tool)
+        return []
+
+    def worker_call(command, **kwargs):
+        operation, folder, kind = command[-3:]
+        pile_runtime.worker(operation, Path(folder), kind)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(pile_depth_first.DepthFirstDetector, 'match', match)
+    monkeypatch.setattr(pile_runtime.subprocess, 'run', worker_call)
+    detector = pile_runtime.MacDetector(tmp_path, 'python', 'depth-first', offset)
+    assert detector.match(scan, scan, []) == []

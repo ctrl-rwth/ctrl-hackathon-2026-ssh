@@ -15,8 +15,26 @@ import numpy as np
 
 from . import plan, plan2, run, stack
 from .bed_survey import BedSurvey
-from .config import POSITIONS, REPO, RUNS
+from .config import REPO
 from .robot import Pose, RobotError, connect
+
+
+CONFIG_DIR = Path(__file__).resolve().with_name('run2_config')
+
+
+def validate_settings(settings):
+    numeric = ('out_mm', 'along_mm', 'layer_top_z', 'pressed_z', 'layer_pitch', 'camera_room_mm',
+               'cup_diameter_mm', 'cup_spacing_mm', 'close_tool_z_above_top')
+    for key in numeric:
+        value = settings.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f'Run2 settings require a finite number for {key}')
+    for key in ('layer_pitch', 'cup_diameter_mm', 'cup_spacing_mm', 'close_tool_z_above_top'):
+        if settings[key] <= 0:
+            raise ValueError(f'Run2 settings require a positive {key}')
+    for key in ('ref_pose', 'scan_pose', 'camera_ip', 'port_2d', 'port_3d'):
+        if not isinstance(settings.get(key), str) or not settings[key].strip():
+            raise ValueError(f'Run2 settings require a value for {key}')
 
 
 def view_spec(value):
@@ -32,7 +50,7 @@ def ask(message):
 
 def stable_capture(robot, settings, handeye, name, directory):
     before = robot.pose()
-    scan = stack.grab_scan(robot, settings, handeye, name, directory)
+    scan = stack.grab_scan(robot, settings, handeye, name, directory, lens_info=Path(settings['wrist_lens_file']))
     after = robot.pose()
     for pose in (before, after):
         drift = math.dist((pose.x, pose.y, pose.z), scan.tool)
@@ -51,7 +69,7 @@ def require_observation_pose(scan, target, role):
         raise ValueError(f'{role} view did not reach its requested pose')
 
 
-def load_recording(path, handeye, wrist_only=False):
+def load_recording(path, handeye, wrist_only=False, *, lens_info=CONFIG_DIR / 'wrist_rgb.json'):
     if path.is_dir():
         meta = json.loads((path/'meta.json').read_text())
         moved = meta.get('moved_during_shot_mm')
@@ -69,7 +87,7 @@ def load_recording(path, handeye, wrist_only=False):
         if abs(qa @ qb) / (np.linalg.norm(qa)*np.linalg.norm(qb)) < math.cos(math.radians(0.5)):
             raise ValueError(f'wrist rotated during capture: {path}')
         image = cv2.imread(str(path/'port0_O3R222_rgb.jpg'))
-        points = stack.colour_points(np.load(path/'port2_O3R222_xyz.npy'), np.load(path/'port2_O3R222_distance.npy'))
+        points = stack.colour_points(np.load(path/'port2_O3R222_xyz.npy'), np.load(path/'port2_O3R222_distance.npy'), lens_info)
         return stack.make_scan(image, points, [pose[k] for k in ('x','y','z')], pose['q'],
                                json.loads(calibration), path.name)
     sidecar = path.with_suffix('.camera.json')
@@ -85,13 +103,13 @@ def load_recording(path, handeye, wrist_only=False):
         return stack.make_scan(image, saved['P'], saved['tool'], saved['q'], record['calibration'], path.stem)
 
 
-def wide_capture(config_path, name, directory):
+def wide_capture(config_path, name, directory, *, lens_info=None):
     """Fixed camera extrinsics in the arm base; T_base_cam.t_m is in metres."""
     cfg = json.loads(config_path.read_text())
     he = {'lens_fisheye': cfg['lens_fisheye'], 'T_tool0_cam': cfg['T_base_cam']}
     identity = Pose(0, 0, 0, (1, 0, 0, 0))
     scan = stack.grab_scan(None, cfg, he, name, directory, fixed_pose=identity,
-                           lens_info=config_path.parent / cfg['rgb_lens_info'])
+                           lens_info=lens_info or config_path.parent / cfg['rgb_lens_info'])
     (directory / f'{name}.camera.json').write_text(json.dumps(
         {'camera': 'wide', 'calibration': he, 'captured_at': time.time()}))
     return scan
@@ -167,7 +185,7 @@ def acquire_live(view, planner, context, directory, index):
     robot, poses, handeye, wide = context
     name = f'{index:02d}_{role}'
     if source == 'wide':
-        return wide_capture(wide, name, directory)
+        return wide_capture(wide, name, directory, lens_info=planner.settings.get('wide_lens_file'))
     if source != 'current':
         if source == 'adaptive-survey':
             target = planner.survey_target
@@ -425,7 +443,8 @@ def command(argv=None, planning_only=False):
                         help='rough taught pile overview for automatic live discovery at this parking')
     parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
     parser.add_argument('--plan', type=Path, default=REPO / 'vlad' / 'paving_plan.json')
-    parser.add_argument('--positions', type=Path, default=POSITIONS)
+    parser.add_argument('--config-dir', type=Path, default=CONFIG_DIR, help='Run2 settings folder in the shared checkout')
+    parser.add_argument('--positions', type=Path, help='explicit taught poses, overriding the Run2 profile')
     parser.add_argument('--handeye', type=Path, help='wrist calibration JSON; use the newly solved file for this session')
     parser.add_argument('--wide-calibration', type=Path,
                         help='fixed camera JSON: T_base_cam (R, t_m), lens_fisheye, rgb_lens_info, camera_ip, port_2d, port_3d')
@@ -434,7 +453,7 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--bed-coverage', type=float, default=.90,
                         help='fraction of 10 mm cells to measure for the map goal (default .90)')
     parser.add_argument('--max-views', type=int, help='total exposure limit (session: 22, map: 20, other: 8)')
-    parser.add_argument('--output', type=Path, default=RUNS / 'plan2', help='parent for a new unique run directory')
+    parser.add_argument('--output', type=Path, default=REPO / 'data' / 'runs' / 'run2', help='parent for a new unique run directory')
     if not planning_only:
         parser.add_argument('--live', action='store_true', help='capture live views; generated bed survey moves run automatically')
         parser.add_argument('--execute', action='store_true', help='supervised live placement with up to three depth-guided corrections')
@@ -499,23 +518,52 @@ def command(argv=None, planning_only=False):
         tmp.replace(directory / 'report.json')
     robot = None
     try:
-        settings = stack.site()
-        poses = json.loads(a.positions.read_text())
-        handeye_path = a.handeye
-        if handeye_path is None:
-            handeye_path = stack.HANDEYE_CANDIDATES[0] if live else stack.first_file(stack.HANDEYE_CANDIDATES)
-            if live and not handeye_path.is_file():
-                raise ValueError('supply this session\'s new wrist calibration with --handeye FILE')
-        calibration = handeye_path.read_bytes()
-        he = json.loads(calibration)
-        report['handeye'] = {'file': str(handeye_path), 'sha256': hashlib.sha256(calibration).hexdigest()}
+        # Freeze inputs once. In particular, a laptop site edit during a run cannot change a later capture.
+        sources = {
+            'stack.json': a.config_dir / 'stack.json',
+            'handeye.json': a.handeye or a.config_dir / 'handeye.json',
+            'positions.json': a.positions or a.config_dir / 'positions.json',
+            'wrist_rgb.json': a.config_dir / 'wrist_rgb.json',
+            'plan.json': a.plan,
+        }
+        if a.wide_calibration:
+            sources['wide.json'] = a.wide_calibration
+        inputs = directory / 'inputs'
+        inputs.mkdir()
+        report['inputs'] = {}
+        for name, path in sources.items():
+            content = path.read_bytes()
+            (inputs / name).write_bytes(content)
+            report['inputs'][name] = {'file': str(path.resolve()), 'sha256': hashlib.sha256(content).hexdigest()}
+        if a.wide_calibration:
+            wide = json.loads((inputs / 'wide.json').read_text())
+            path = a.wide_calibration.parent / wide['rgb_lens_info']
+            content = path.read_bytes()
+            (inputs / 'wide_lens.json').write_bytes(content)
+            report['inputs']['wide_lens.json'] = {'file': str(path.resolve()), 'sha256': hashlib.sha256(content).hexdigest()}
+        settings = json.loads((inputs / 'stack.json').read_text())
+        validate_settings(settings)
+        run_lens = json.loads((inputs / 'wrist_rgb.json').read_text())['extrinsic_optic_to_user']
+        if not all(math.isfinite(run_lens[k]) for k in ('rot_x', 'rot_y', 'rot_z', 'trans_x', 'trans_y', 'trans_z')):
+            raise ValueError('invalid Run2 wrist lens transform')
+        report['settings'] = dict(settings)
+        print(f"Run2 settings: {sources['stack.json'].resolve()}  "
+              f"cup offsets {settings['out_mm']}, {settings['along_mm']} mm; camera clearance {settings['camera_room_mm']} mm")
+        settings['wrist_lens_file'] = str(inputs / 'wrist_rgb.json')
+        if a.wide_calibration:
+            settings['wide_lens_file'] = inputs / 'wide_lens.json'
+        poses = json.loads((inputs / 'positions.json').read_text())
+        handeye_path = inputs / 'handeye.json'
+        he = json.loads(handeye_path.read_bytes())
+        report['handeye'] = report['inputs']['handeye.json']
         if settings['ref_pose'] not in poses:
-            raise ValueError(f"missing reference tool orientation {settings['ref_pose']} in {a.positions}")
+            raise ValueError(f"missing reference tool orientation {settings['ref_pose']} in {sources['positions.json']}")
         detector = None
         if method in ('paired', 'depth-first') and any(role in ('pile', 'close', 'overview') for role, _ in a.view):
             # Fail before moving the arm if the analysis runtime is unavailable.
             from .pile_runtime import open_detector
-            detector = open_detector(directory) if method == 'paired' else open_detector(directory, method)
+            detector = open_detector(directory) if method == 'paired' else open_detector(
+                directory, method, cup_offset={k: settings[k] for k in ('out_mm', 'along_mm')})
         if automatic and a.bed_survey_goal != 'map' and a.pile_view not in poses:
             raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
@@ -524,18 +572,19 @@ def command(argv=None, planning_only=False):
             box = run.workspace_box(robot)
             if not box:
                 raise ValueError('live workspace unavailable')
-        planner = plan2.Planner(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
+        planner = plan2.Planner(plan.load_plan(inputs / 'plan.json'), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
                                 settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy)
         observations = []
 
         def acquire(view, index):
             if live:
-                scan = acquire_live(view, planner, (robot, poses, he, a.wide_calibration), directory, index)
+                scan = acquire_live(view, planner, (robot, poses, he, inputs / 'wide.json'), directory, index)
                 if execute and view[0] in ('overview', 'bed') and view[1] != 'wide':
                     observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
                 return scan
-            return load_recording(Path(view[1]), handeye_path, wrist_only=method in ('paired', 'depth-first') or view[0] == 'close')
-        session_identity = [str(handeye_path.resolve()), report['handeye']['sha256'],
+            return load_recording(Path(view[1]), handeye_path, wrist_only=method in ('paired', 'depth-first') or view[0] == 'close',
+                                  lens_info=inputs / 'wrist_rgb.json')
+        session_identity = ['run2', {name: entry['sha256'] for name, entry in report['inputs'].items()},
                             planner.layout.get('stones', []), a.marker_xy, a.joint_mm]
         key = hashlib.sha256(json.dumps(session_identity, sort_keys=True).encode()).hexdigest()
         report.update(started_at=time.time(), bed_session_key=key)
@@ -579,9 +628,9 @@ def command(argv=None, planning_only=False):
             save()
             return execute_placement(robot, planner, reference, view_pose, he, tolerances, directory, report, save)
         if a.inspection_scan:
-            after = load_recording(a.inspection_scan, handeye_path, wrist_only=True)
+            after = load_recording(a.inspection_scan, handeye_path, wrist_only=True, lens_info=inputs / 'wrist_rgb.json')
             if a.before_inspection_scan:
-                before = load_recording(a.before_inspection_scan, handeye_path, wrist_only=True)
+                before = load_recording(a.before_inspection_scan, handeye_path, wrist_only=True, lens_info=inputs / 'wrist_rgb.json')
                 reference = planner.placement_reference(before)
                 report['inspection_reference'] = {'scan': str(a.before_inspection_scan),
                                                   'bedding_height_mm': reference.ground}

@@ -15,9 +15,10 @@ from .config import REPO
 
 class MacDetector:
     """Only the two image-analysis operations cross the VM boundary."""
-    def __init__(self, directory, python, kind='paired'):
+    def __init__(self, directory, python, kind='paired', cup_offset=None):
         self.directory = directory
         self.kind = kind
+        self.cup_offset = cup_offset
         self.command = ['mac', 'env', 'HF_HUB_OFFLINE=1', f'PYTHONPATH={REPO / "src"}']
         if os.environ.get('PAVING_MAC_HF_CACHE'):
             self.command.append('HF_HUB_CACHE=' + os.environ['PAVING_MAC_HF_CACHE'])
@@ -31,8 +32,11 @@ class MacDetector:
         with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
             folder = Path(tmp).resolve()
             for name, scan in scans.items():
-                np.savez(folder / f'{name}.npz', **{k: getattr(scan, k) for k in ('img', 'B', 'tbc', 'Rbc', 'K', 'D')})
-            (folder/'input.json').write_text(json.dumps(args, allow_nan=False))
+                fields = {k: getattr(scan, k) for k in ('img', 'B', 'tbc', 'Rbc', 'K', 'D')}
+                if getattr(scan, 'cam_in_tool', None) is not None:
+                    fields['cam_in_tool'] = scan.cam_in_tool
+                np.savez(folder / f'{name}.npz', **fields)
+            (folder/'input.json').write_text(json.dumps({**args, 'cup_offset': self.cup_offset}, allow_nan=False))
             with (self.directory/'pile-inference.log').open('a') as log:
                 try:
                     result = subprocess.run([*self.command, operation, str(folder), self.kind], cwd=REPO,
@@ -50,21 +54,21 @@ class MacDetector:
         return self.request('close', {'far': far, 'close': close}, {'candidates': candidates})
 
 
-def local_detector(kind='paired'):
+def local_detector(kind='paired', cup_offset=None):
     if kind == 'depth-first':
         from .pile_depth_first import DepthFirstDetector
-        return DepthFirstDetector()
+        return DepthFirstDetector(cup_offset=cup_offset)
     return pile_model.Detector()
 
 
-def open_detector(directory, kind='paired'):
+def open_detector(directory, kind='paired', *, cup_offset=None):
     python = os.environ.get('PAVING_MAC_PYTHON')
-    return MacDetector(directory, python, kind) if python else local_detector(kind)
+    return MacDetector(directory, python, kind, cup_offset) if python else local_detector(kind, cup_offset)
 
 
 def worker(operation, folder, kind='paired'):
-    detector = local_detector(kind)
     args = json.loads((folder/'input.json').read_text())
+    detector = local_detector(kind, args.get('cup_offset'))
     def scan(name):
         with np.load(folder / f'{name}.npz', allow_pickle=False) as data:
             return SimpleNamespace(**dict(data))
