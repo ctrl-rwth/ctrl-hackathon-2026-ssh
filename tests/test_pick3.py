@@ -90,3 +90,15 @@ def test_slide_in_lowers_beside_the_slot_then_moves_diagonally_in(tmp_path):
             dict(x=10.0, y=20.0, z=0.0, suction_on=False)]
     (tmp_path / "poses.jsonl").write_text("\n".join(js.dumps(r) for r in rows))
     assert run.learn_slide(tmp_path) == (25.0, -25.0, 8.0)
+
+
+def test_learn_grip_turns_a_hand_correction_into_the_offset():
+    from src.paving import learn_grip
+    planned = Pose(-1082.0, -157.0, -119.0, (1, 0, 0, 0))
+    # operator pushed the gripper 10 mm toward +x (across, the stone's long side along base y) and 4 mm along +y
+    actual = Pose(-1072.0, -153.0, -119.0, (1, 0, 0, 0))
+    corr = learn_grip.correction(planned, actual, 0.0)
+    assert [round(v, 1) for v in corr] == [10.0, 4.0]
+    out, along = learn_grip.updated(17.8, 16.1, corr, 1.0)
+    # with the new offset the tool goes 10 mm further +x: tool = centre - (out, along)
+    assert round(out, 1) == 7.8 and round(along, 1) == 12.1
