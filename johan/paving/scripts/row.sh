@@ -3,7 +3,7 @@
 # A failed set-down is taught by hand and saved. Usage: row.sh ROW [START] ["X Y" close-look aim]
 cd ~/ctrl-team-ssh && export ROBOT_ENV_FILE=$HOME/paving/.env HF_HUB_DISABLE_PROGRESS_BARS=1
 case $1 in
-  1) L=plan_137,plan_143,plan_145,plan_147,plan_144,plan_146,plan_148; S="143:1,-1;145:1,-1;147:1,-1";;
+  1) L=plan_145,plan_147,plan_144,plan_146,plan_148; S="145:1,-1;147:1,-1";;   # 137 already laid, 143 placed 09:40
   2) L=plan_156,plan_158,plan_160,plan_161,plan_155,plan_157,plan_159; S="156:1,-1;158:1,-1;160:1,-1;161:1,-1";;
   3) L=plan_169,plan_171,plan_168,plan_170,plan_172; S="169:1,-1;171:1,-1";;
   4) L=plan_180,plan_182,plan_179,plan_181; S="180:1,-1;182:1,-1;179:-1,-1";;
