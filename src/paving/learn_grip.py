@@ -57,7 +57,8 @@ def restart_if_needed(robot) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="learn-grip", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-n", "--rounds", type=int, default=10)
-    ap.add_argument("--gain", type=float, default=0.7, help="share of each correction applied (0.7 = 70 %%)")
+    ap.add_argument("--gain", type=float, default=1.0, help="share of each correction applied (1.0 = all of it; "
+                    "0.7 left 30 %% of the error after one round, 29 Nov)")
     ap.add_argument("--picker", choices=["depth-first", "dino"], default="depth-first")
     ap.add_argument("--positions", type=Path, default=POSITIONS)
     a = ap.parse_args(argv)

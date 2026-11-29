@@ -73,6 +73,9 @@ def choose(det, close, s: dict, out=print):
     for pose in stone_poses(det, close):
         st = pile_model.qualify(close, pose, s)
         x, y = pose["centre_xy_mm"]
+        off = pose["top_z_mm"] - (s["layer_top_z"] + st.layer * s["layer_pitch"])
+        if st.ok and abs(off) > 20:      # lying between two layers: the layer-based press height would miss it
+            st.ok, st.reason = False, f"top is {off:+.0f} mm off its layer (loose or tilted stone)"
         out(f"  stone ({x:.0f}, {y:.0f}) top {pose['top_z_mm']:.0f}, {math.hypot(x, y):.0f} mm from the base: "
             + ("OK" if st.ok else st.reason))
         if st.ok:
