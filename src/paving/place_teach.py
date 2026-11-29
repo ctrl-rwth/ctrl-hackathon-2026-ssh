@@ -52,6 +52,8 @@ def key(prompt: str) -> str:
         try:
             tty.setcbreak(fd)
             ch = sys.stdin.read(1)
+            while ch in ("\r", "\n", " "):    # 29 Nov 10:16: an Enter still on the way answered 'not held'
+                ch = sys.stdin.read(1)
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old)
     except Exception:                       # terminal without termios: a normal line
