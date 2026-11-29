@@ -67,9 +67,8 @@ def main(argv=None) -> int:
     det = pick3.detector(a.picker)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     robot = connect()
-    used = []                       # stones already used: the next round takes a different one
-    if LOG.exists():                # ... also the ones of earlier runs, so every run teaches new stones
-        used += [tuple(json.loads(line)["stone"][:2]) for line in LOG.read_text().splitlines() if line.strip()]
+    used = []                       # stones used in THIS run: the next round takes a different one
+    # (stones of earlier runs are allowed again: 29 Nov 09:25 the only pickable stone was one used at 09:13)
     try:
         for k in range(1, a.rounds + 1):
             s = stack.site()
