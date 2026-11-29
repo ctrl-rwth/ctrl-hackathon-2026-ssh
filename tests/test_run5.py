@@ -106,6 +106,52 @@ def test_cli_skips_an_unverified_entry_before_pickup(tmp_path, monkeypatch):
     assert report['slot_rejections'] == [{'order': 144, 'reason': 'obstruction in the swept entry footprint'}]
 
 
+def test_camera_candidates_use_observed_plan_and_exclude_158(monkeypatch):
+    planner = run5.CameraPlanner({}, (0, 0), Pose(0., 0., 0.), {}, 1., {})
+
+    def observed(self):
+        self.slots = [(dict(laying_order=order), -78.) for order in (158, 157, 147)]
+
+    monkeypatch.setattr(run5.Planner, 'refresh_slots', observed)
+    planner.refresh_slots()
+    assert [s['laying_order'] for s, _ in planner.slots] == [147, 157]
+    planner.orders = (157,)
+    planner.refresh_slots()
+    assert [s['laying_order'] for s, _ in planner.slots] == [157]
+
+
+def test_live_routes_to_run3_camera_discovery(monkeypatch):
+    def command(argv, **options):
+        assert argv == ['--live', '--execute', '--slot', '147']
+        assert options['planner_type'] is run5.CameraPlanner
+        assert options['slot_orders'] == (147, 157)
+        assert options['wrist_only'] and options['try_next_slot']
+        assert options['placement_runner'] is run5.execute_camera_placement
+        return 0
+
+    monkeypatch.setattr(run5.run3, 'command', command)
+    assert run5.main(['--live', '--execute', '--slot', '147']) == 0
+
+
+@pytest.mark.parametrize('order', [147, 157])
+def test_camera_seat_follows_measured_bed_frame(order):
+    layout = plan.load_plan(Path(__file__).resolve().parents[1] / 'vlad/paving_plan.json')
+    box = {axis: (-3000., 3000.) for axis in 'xyz'}
+    planner = run5.CameraPlanner(layout, (0, 0), Pose(0., 0., 0.), stack.SITE, 1., box,
+                                 orders=(order,), slot_policy='easy')
+    planner.bed_evidence = {o: ('filled', 0.) if s['already_laid'] or o in (143, 145) else ('empty', -78.)
+                            for o, s in layout['by_order'].items()}
+    planner.pickup = stack.Stone(-800., 50., 0., True, -160., 0, -160., 1., yaw=0.)
+    planner.frame = plan2.BedFrame(np.array([-1000., -1000., -290.]), np.eye(3), 0.)
+    planner.refresh_slots()
+    first = planner.build_target()
+    planner.frame.origin += [12., -9., 4.]
+    second = planner.build_target()
+    assert first['stone'] == second['stone'] == order
+    assert second['place'] == first['place'].moved(12., -9., 4.)
+    assert second['slide'][2] == 40.
+
+
 @pytest.mark.parametrize('fault', ['none', 'slip at entry', 'short slide', 'release declined'])
 def test_live_slide_moves_high_then_low_and_holds_on_failure(tmp_path, monkeypatch, fault):
     frame = plan2.BedFrame(np.zeros(3), np.eye(3), 0.)

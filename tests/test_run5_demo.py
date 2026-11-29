@@ -161,6 +161,6 @@ def test_live_command_uses_run3_wrist_picker(tmp_path, monkeypatch):
     monkeypatch.setattr(run5_demo.pick3, 'detector', lambda: object())
     monkeypatch.setattr(run5_demo.pick3, 'camera_pick', camera_pick)
     monkeypatch.setattr(run5_demo.time, 'sleep', lambda _: None)
-    assert main(['run5', '--live', '--execute', '--positions', str(positions), '--handeye', str(calibration),
+    assert main(['run5', 'demo', '--live', '--execute', '--positions', str(positions), '--handeye', str(calibration),
                  '--output', str(tmp_path)]) == 0
     assert recorded == ['far', 'close', 'before', 'after']

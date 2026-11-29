@@ -253,6 +253,18 @@ After the offline inspection checks and both one-stone setups pass, use a clearl
 
 ## Run 5 open-front slide-in
 
+### Camera-located seats 147 and 157
+
+`run5 --live --execute` uses the Run 3 wrist camera survey to register the bed marker and calculate the seat from the plan and observed bedding. The candidates are 147 and 157, in that order when both are eligible. A fresh close view checks the empty seat, slide corridor and housing clearance before the pick. A blocked or uncertain candidate is skipped. The command places one paver per invocation. `--slot 147` or `--slot 157` selects one candidate, and a fresh run checks the bed again for the next one.
+
+```sh
+python3 scripts/paving.py run5 --live --execute --bed-survey-goal slot \
+  --marker-xy "$MARKER_X_MM" "$MARKER_Y_MM" --joint-mm "$JOINT_MM" \
+  --handeye data/site/handeye.json --bed-view board_view --pile-view pile_view
+```
+
+The poses file supplies the wrist viewing poses and pickup orientation. Seat 147 and seat 157 are calculated from the views. Omit `--execute` for a live target preview. To replay saved wrist views, use `run5 camera --view ROLE=PATH` with the matching calibration and plan settings. The supervised move still slides horizontally at 40 mm, lowers vertically and retries a confirmed short move with the same paver. The post-release depth inspection reports whether the result can be verified.
+
 ### Five-minute demo with taught seats
 
 `run5` uses the field Run 3 wrist pickup and the common grip check and carry. The first target is `plan_158`, and `plan_157` is the second target. In the field runs using the Run 3 picker and `row`, these placement poses were hand-taught and saved in `data/site/positions.json`.

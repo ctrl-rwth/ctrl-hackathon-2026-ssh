@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 import cv2
 import numpy as np
@@ -254,10 +254,86 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
     return 0 if result['status'] == 'verified' else 2
 
 
+CAMERA_SLOTS = (147, 157)
+
+
+@dataclass
+class CameraPlanner(Planner):
+    orders: tuple = CAMERA_SLOTS
+
+    def refresh_slots(self):
+        super().refresh_slots()
+        eligible = {stone['laying_order']: (stone, z) for stone, z in self.slots}
+        self.slots = [eligible[order] for order in self.orders if order in eligible]
+
+    def placement_path(self, target, stone):
+        from .run5_demo import ABOVE_BEDDING_MM
+        path = super().placement_path(target, stone)
+        path['slide'][2] = ABOVE_BEDDING_MM
+        waypoints(path['place'], path, self.box)
+        return path
+
+
+def execute_camera_placement(robot, planner, reference, view_pose, handeye, tolerances, directory, report, save,
+                             *, wide=None):
+    from .run5_demo import place_paver
+
+    target = planner.initial_placement_target(reference)
+    events = []
+    report.update(result='placing', placement_attempts=[{'started_at': time.time(), 'events': events}])
+    save()
+
+    def record(event, **values):
+        events.append({'event': event, **values})
+        save()
+
+    def confirm(message):
+        try:
+            return run3.ask(message.removesuffix(' [y/N] '))
+        except EOFError:
+            return False
+
+    def capture(name):
+        try:
+            scan = run3.stable_capture(robot, planner.settings, handeye, name, directory)
+            return {'scan': f'{scan.name}.npz'}
+        except (ValueError, OSError, RuntimeError, cv2.error) as exc:
+            return {'status': 'inconclusive', 'error': str(exc)}
+
+    def slide_in(rb, x, y, touch_z, q, conf, *, slide, **_checks):
+        seat = Pose(x, y, touch_z + run.FIRST_TOUCH_ABOVE_PRESSED, q, conf)
+        place_paver(rb, seat, slide, planner.box, confirm, capture, record)
+        time.sleep(1.)
+
+    log = run.run(robot, [target], held_check=run.held_ask, confirm=confirm, log_path=directory / 'motion.json',
+                  place_held=slide_in, raise_after=False)
+    report.update(motion_result=log['result'], suction_left_on=bool(log.get('suction_left_on')))
+    if log['result'] != 'done':
+        report.update(result='slide motion incomplete', error=log['error'])
+        save()
+        return 130 if log['result'] == 'interrupted' else 2
+
+    report['result'] = 'placed; awaiting depth inspection'
+    save()
+    run3.reviewed_move(robot, view_pose, planner.box, 'return to depth inspection view')
+    scan = run3.stable_capture(robot, planner.settings, handeye, 'inspect', directory)
+    result = {**reference.measure(scan, *tolerances), 'scan': 'inspect.npz'}
+    report.update(result='depth inspection; ' + result['status'], inspection=result)
+    save()
+    print(json.dumps(result, indent=1))
+    return 0 if result['status'] == 'verified' else 2
+
+
 def main(argv=None):
-    if not argv or argv[0] != 'auto':
-        from .run5_demo import main as demo
-        return demo(argv[1:] if argv and argv[0] == 'demo' else argv)
-    return run3.command(argv[1:], program='run5', description=f'Automatic experiment, invoked as run5 auto. {__doc__}',
-                        planner_type=Planner,
-                        slot_policies=('easy',), placement_runner=execute_placement, try_next_slot=True)
+    if argv and argv[0] == 'auto':
+        return run3.command(argv[1:], program='run5', description=f'Automatic experiment, invoked as run5 auto. {__doc__}',
+                            planner_type=Planner, slot_policies=('easy',), placement_runner=execute_placement,
+                            try_next_slot=True)
+    if argv and (argv[0] == 'camera' or ('--live' in argv and argv[0] != 'demo')):
+        args = argv[1:] if argv[0] == 'camera' else argv
+        return run3.command(args, program='run5', description='Locate slot 147 or 157 with the Run 3 wrist survey.',
+                            planner_type=CameraPlanner, slot_orders=CAMERA_SLOTS, wrist_only=True,
+                            slot_policies=('easy',), placement_runner=execute_camera_placement, try_next_slot=True,
+                            check_held_view=False)
+    from .run5_demo import main as demo
+    return demo(argv[1:] if argv and argv[0] == 'demo' else argv)

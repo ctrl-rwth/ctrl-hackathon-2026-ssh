@@ -663,7 +663,8 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
 
 
 def command(argv=None, planning_only=False, *, program='run3', description=__doc__, planner_type=plan2.Planner,
-            slot_policies=('easy', 'open'), placement_runner=None, try_next_slot=False):
+            slot_policies=('easy', 'open'), placement_runner=None, try_next_slot=False, slot_orders=(),
+            wrist_only=False, check_held_view=True):
     parser = argparse.ArgumentParser(prog=program, description=description)
     parser.add_argument('--view', type=view_spec, action='append',
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
@@ -675,6 +676,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                              'legacy geometry (default for replays)')
     parser.add_argument('--slot-policy', choices=slot_policies,
                         help='easy requires two adjacent observed free sides and prefers three')
+    if slot_orders:
+        parser.add_argument('--slot', type=int, choices=slot_orders, help='limit discovery to one candidate slot')
     parser.add_argument('--bed-view', default='current',
                         help='initial marker view for automatic survey: current or a taught wrist pose')
     parser.add_argument('--pile-view', default='stack_view_high',
@@ -707,6 +710,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
     parser.add_argument('--yaw-tolerance-deg', type=float, default=1.0, help='planar angle error limit')
     parser.add_argument('--height-tolerance-mm', type=float, default=5.0, help='top height error limit across the brick')
     a = parser.parse_args(argv)
+    if wrist_only and (getattr(a, 'wide_calibration', None) or any(source == 'wide' for _, source in a.view or [])):
+        parser.error('this placement mode uses the wrist camera')
     live, execute = getattr(a, 'live', False), getattr(a, 'execute', False)
     automatic = not a.view
     if a.max_views is None:
@@ -790,8 +795,10 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
             box = run.workspace_box(robot)
             if not box:
                 raise ValueError('live workspace unavailable')
+        planner_options = {'orders': (a.slot,) if a.slot else slot_orders} if slot_orders else {}
         planner = planner_type(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
-                               settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy)
+                               settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy,
+                               **planner_options)
         observations = []
 
         def acquire(view, index):
@@ -800,7 +807,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                 if execute and view[0] in ('overview', 'bed') and view[1] != 'wide':
                     observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
                 return scan
-            return load_recording(Path(view[1]), handeye_path, wrist_only=method in ('paired', 'depth-first') or view[0] == 'close')
+            return load_recording(Path(view[1]), handeye_path,
+                                  wrist_only=wrist_only or method in ('paired', 'depth-first') or view[0] == 'close')
         session_identity = [str(handeye_path.resolve()), report['handeye']['sha256'],
                             planner.layout.get('stones', []), a.marker_xy, a.joint_mm]
         if program != 'run3':
@@ -831,7 +839,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                     before = acquire_live(('before_place', source), planner, (robot, poses, he, None), directory, index)
                     selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
             reference, view_pose = selected
-            require_held_camera_view(planner, reference, he, a.wide_calibration)
+            if check_held_view:
+                require_held_camera_view(planner, reference, he, a.wide_calibration)
             report['inspection_reference'] = {'scan': f'{reference.scan.name}.npz', 'tool_pose': asdict(view_pose),
                                               'bedding_height_mm': reference.ground,
                                               'camera_standoff_mm': reference.standoff_mm()}
