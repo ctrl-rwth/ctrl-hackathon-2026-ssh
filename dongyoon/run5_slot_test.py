@@ -326,7 +326,7 @@ def main(argv=None):
     try:
         path = args.positions or (POSITIONS if args.execute else ARCHIVED_POSITIONS)
         store = json.loads(path.read_text())
-        orders = list(run5_demo.SLOTS) if args.two else [args.slot or 158]
+        orders = run5_demo.DEMO_ORDER if args.two else (args.slot or 158,)
         targets = []
         for order in orders:
             name = f'plan_{order}'

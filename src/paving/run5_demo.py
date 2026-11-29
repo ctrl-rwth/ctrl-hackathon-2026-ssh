@@ -17,7 +17,8 @@ from .config import POSITIONS, RUNS, WRIST_PORT_2D, WRIST_PORT_3D
 from .robot import Pose, RobotError, connect, fake
 
 # Open sides for each taught seat in the recorded parking orientation.
-SLOTS = {158: (1, 0), 157: (-1, -1)}
+SLOTS = {158: (1, 0), 157: (-1, -1), 147: (1, -1)}
+DEMO_ORDER = (158, 157)
 STAGE_MM = 25.
 ABOVE_BEDDING_MM = 40.
 LOW_SPEED = 5.
@@ -204,7 +205,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='run5', description=__doc__)
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument('--slot', type=int, choices=SLOTS, help='taught seat (default: 158)')
-    targets.add_argument('--two', action='store_true', help='preview or simulate both seats, 158 then 157')
+    targets.add_argument('--two', action='store_true', help='run the demo at 158 then 157')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--execute', action='store_true', help='run the full pick-and-place cycle on the real robot')
     mode.add_argument('--simulate', action='store_true', help='rehearse a cycle on a simulated robot')
@@ -222,7 +223,7 @@ def main(argv=None):
         parser.error('--live requires --execute')
     if a.wrist_recording and not a.simulate:
         parser.error('--wrist-recording requires --simulate')
-    orders = list(SLOTS) if a.two else [a.slot or 158]
+    orders = DEMO_ORDER if a.two else (a.slot or 158,)
     robot = None
     try:
         store = json.loads(a.positions.read_text())

@@ -261,6 +261,7 @@ After the offline inspection checks and both one-stone setups pass, use a clearl
 |---|---:|---|
 | `plan_158` | (166.3, −738.1, −292.5) | Three open sides in the recorded layout |
 | `plan_157` | (−95.5, −714.3, −294.0) | Two adjacent open sides after `plan_158` |
+| `plan_147` | (469.4, −630.0, −296.9) | Upright seat left of stone 115, with a diagonal entry from the upper left in the plan view |
 
 Check the current occupancy, joint fit and open sides. These coordinates and open-side directions refer to the recorded parking orientation. To update a seat, hand-guide the arm in manual mode with a centred paver flat on the bedding at the intended joint. Save the stationary flange pose with `python3 scripts/paving.py positions save plan_158` or `plan_157`.
 
@@ -268,7 +269,10 @@ Check the current occupancy, joint fit and open sides. These coordinates and ope
 python3 scripts/paving.py run5 --two
 python3 scripts/paving.py run5 --slot 158 --execute
 python3 scripts/paving.py run5 --slot 157 --execute
+python3 scripts/paving.py run5 --slot 147 --execute
 ```
+
+For the two-edge slide at `plan_147`, check that the seat and entry across `plan_148`, `plan_160` and `plan_172` are clear. Stone 115 on the right and stone 114 below define the corner in the plan. The close-up map is in `data/runs/run5/plan-147-candidate.png` on the shared Mac. Use `--slot 147` with the supervised recovery test to rehearse the same seat and vertical fallback.
 
 Run 5 picks and places one paver by default. Add `--two` to pick and place both in order. `--held-only` isolates placement with a paver already on the cups. The arm carries the paver high, stages 25 mm out per open axis, and lowers until the underside is nominally 40 mm above the bedding. It moves horizontally to the taught XY at 5 mm/s and then lowers vertically at 5 mm/s. The operator checks clear joints and flat seating. Suction is released after the tool reaches the taught seat and the operator confirms. A detected short move along the open-side lowering, horizontal slide or final descent retains suction. After the operator confirms contact, a clear vertical retreat, and that the obstruction is cleared and the seat remains valid, the arm retreats vertically and retries the full placement up to three times. At the slide height, adjacent pavers can still be taller than the underside, so check the measured clearance along the slide.
 
