@@ -347,7 +347,9 @@ def qualify(scan, pose, settings):
     for offset in (-spacing / 2, spacing / 2):
         centre = [x, y] + stack.rz(yaw, (0, offset))
         points = scan.B[np.linalg.norm(scan.B[:, :2] - centre, axis=1) <= diameter / 2]
-        if len(points) < 30 or np.percentile(np.abs(points[:, 2] - z), 90) > 12:
+        # 75th percentile: the wrist depth has ~10% stray points at stone joints (29 Nov live pile), which the
+        # 90th percentile turned into a refusal of flat stones
+        if len(points) < 30 or np.percentile(np.abs(points[:, 2] - z), 75) > 12:
             stone.reason = "missing or uneven depth at a suction cup"
             return stone
     # Outline identity, physical size and IoU have already passed close_match.

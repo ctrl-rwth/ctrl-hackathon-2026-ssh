@@ -115,7 +115,30 @@ def make_scan(img, P_cam_m, tool_mm, q, handeye: dict, name="") -> Scan:
     K, D = np.array(handeye["lens_fisheye"]["K"]), np.array(handeye["lens_fisheye"]["D"], float).reshape(4, 1)
     Rt, tt = quat_to_R(q), np.asarray(tool_mm, float)
     Rbc, tbc = Rt @ Rc, Rt @ tc + tt
-    return Scan(img, (np.asarray(P_cam_m, float) * 1000) @ Rbc.T + tbc, Rbc, tbc, K, D, tt, tuple(float(v) for v in q), tc, name)
+    B = clean_depth((np.asarray(P_cam_m, float) * 1000) @ Rbc.T + tbc)
+    return Scan(img, B, Rbc, tbc, K, D, tt, tuple(float(v) for v in q), tc, name)
+
+
+def clean_depth(B, cell=20.0, keep_mm=25.0):
+    """Drops depth points that disagree with their 20 mm patch. The wrist O3R222 returns 5-20 % readings
+    100-250 mm too high (a ring 20-28 deg off its axis, 29 Nov live pile); they made flat stones look tilted and
+    invented higher neighbours. A patch's median is the real surface while most points in it are right."""
+    B = np.asarray(B, float)
+    ok = np.isfinite(B).all(1)
+    if ok.sum() < 50:
+        return B[ok]
+    B = B[ok]
+    keys = np.floor(B[:, :2] / cell).astype(np.int64)
+    key = keys[:, 0] * 1_000_003 + keys[:, 1]
+    order = np.argsort(key, kind="stable")
+    k, z = key[order], B[order, 2]
+    cut = np.flatnonzero(np.diff(k)) + 1
+    med = np.empty(len(k))
+    for a, b in zip(np.r_[0, cut], np.r_[cut, len(k)]):
+        med[a:b] = np.median(z[a:b])
+    keep = np.empty(len(k), bool)
+    keep[order] = np.abs(z - med) <= keep_mm
+    return B[keep]
 
 
 def load_scan(npz: Path, handeye_path: Path | None = None) -> Scan:
@@ -283,6 +306,18 @@ def examine(scan: Scan, cand: dict, s: dict, allow_flip: bool = False, min_score
     return check_grip(scan, st, s, allow_flip, min_score)
 
 
+def _higher_share(P, z_limit, cell=15.0, min_points=3):
+    """Share of 15 mm patches (with enough depth) whose median is above z_limit. Judging patches by their median
+    ignores the mixed readings at stone joints, which reach 150-200 mm off on every side (29 Nov live pile)."""
+    keys = np.floor(P[:, :2] / cell).astype(np.int64)
+    key = keys[:, 0] * 1_000_003 + keys[:, 1]
+    order = np.argsort(key, kind="stable")
+    k, z = key[order], P[order, 2]
+    cut = np.flatnonzero(np.diff(k)) + 1
+    meds = [np.median(z[a:b]) for a, b in zip(np.r_[0, cut], np.r_[cut, len(k)]) if b - a >= min_points]
+    return float(np.mean(np.array(meds) > z_limit)) if meds else 0.0
+
+
 def check_grip(scan, st, s, allow_flip=False, min_score=40.0):
     """Check an already localized face without moving its centre or changing its heading."""
     B = scan.B
@@ -295,15 +330,17 @@ def check_grip(scan, st, s, allow_flip=False, min_score=40.0):
     if len(zs) < 50:
         st.reason = "insufficient close depth on the fitted face"
         return st
-    spread = float(np.subtract(*np.percentile(zs, [90, 10])))
+    # 80/20 and an inlier plane: the wrist depth has ~10% stray points at stone joints (29 Nov live pile)
+    spread = float(np.subtract(*np.percentile(zs, [80, 20])))
+    near = np.abs(zs - np.median(zs)) < 15.0
     A = np.c_[B[on, 0] - st.x, B[on, 1] - st.y, np.ones(on.sum())]
-    slope = np.linalg.lstsq(A, zs, rcond=None)[0]
+    slope = np.linalg.lstsq(A[near], zs[near], rcond=None)[0]
     tilt = math.degrees(math.atan(math.hypot(slope[0], slope[1])))
     cells = np.floor((B[on, :2] - [st.x, st.y]) / 15.0).astype(int)
     good = cells[np.abs(zs - np.median(zs)) < 15]
     cover = len({tuple(c) for c in good}) / max(1.0, (inner[0] / 15.0) * (inner[1] / 15.0))
     ring = _box_mask(xy, (st.x, st.y), (size[0] + 70, size[1] + 70), st.angle) & ~_box_mask(xy, (st.x, st.y), (size[0] + 10, size[1] + 10), st.angle)
-    higher = float((B[ring, 2] > layer_z + 25).mean()) if ring.sum() > 30 else 0.0
+    higher = _higher_share(B[ring], layer_z + 25) if ring.sum() > 30 else 0.0
     st.checks.update(spread_mm=round(spread, 1), tilt_deg=round(tilt, 1), cover=round(min(cover, 1.0), 2),
                      higher_next_to_it=round(higher, 2), outline_score=round(st.score, 1))
     if st.score < min_score:
