@@ -278,6 +278,31 @@ For offline rehearsal, run `python3 scripts/paving.py run5 --simulate --two --po
 
 Three saved wrist views of the bed (`205503_inspection_low`, `205440_placement_lower` and `211618_arc_grazing`) exercised the placement coverage report. Some views missed one or both planned areas, and covered views returned different surface heights. The held-paver simulation and GoFa kinematics completed the local slide and vertical seating for both taught seats. Release was the only suction command in each trace.
 
+### Supervised slide and vertical recovery test
+
+The combined candidate map is in `data/runs/run5/plan-158-and-157.png` on the shared Mac. It uses the archived robot-laptop poses and recorded bed layout. Check the current neighbours, including whether `plan_144` is occupied.
+
+Run the [test command](../dongyoon/run5_slot_test.py) from the repository root in the robot laptop's Python environment. Rehearse the normal slide, the switch from a short slide to vertical recovery, and a direct vertical placement with two simulated contacts.
+
+```sh
+python3 -m dongyoon.run5_slot_test --two --simulate
+python3 -m dongyoon.run5_slot_test --two --simulate --simulate-contact both
+python3 -m dongyoon.run5_slot_test --two --simulate --method vertical --simulate-contact vertical
+```
+
+Each hardware trial starts with a centred paver held by both cups. Put the flange within 60 mm horizontally of the verified seat, 150–220 mm above it and in its taught orientation. Check the current parking and bed height. Check the full paver, cup and camera sweep at 40 mm above the seat, where a 78 mm paver can still overlap a neighbour vertically. Try `plan_158` for the slide and `plan_157` for the direct vertical test if each seat is clear. Use the simulated contacts to rehearse stops, retries and limits.
+
+```sh
+python3 -m dongyoon.run5_slot_test --slot 158 --execute --handeye data/site/handeye.json
+python3 -m dongyoon.run5_slot_test --slot 157 --execute --method vertical --handeye data/site/handeye.json
+```
+
+If the default `data/site/positions.json` lacks a seat, supply the current robot laptop positions with `--positions`. `--handeye` adds before and after wrist recordings when the camera is available. A located short move or rejected seating check keeps suction on and asks the operator to confirm contact, grip and a clear vertical withdrawal. Following a controller stop, check the pendant event and restore Auto and RAPID while stationary before confirming. The program lifts in place, then requires a measured correction and fresh clearance confirmation. There is one vertical attempt and up to two retries. An off-path stop, unknown grip, unavailable correction or exhausted retries stops the test. The valve output confirms the requested suction state. The operator checks the physical seal at both cups.
+
+For operator-assisted recovery, enter the measured **flange** deltas from the taught seat in ABB base coordinates. The prompt takes XYZ in millimetres and roll, pitch and yaw in degrees. Enter `stop` when the correction cannot be measured. For automatic pose measurement, supply `--grip-mm ALONG DOWN ACROSS` measured from the flange to the centred paver top in local +X, −Y and +Z. The camera must see the full held top at carry and approach heights. The archived wrist calibration and nominal grip project a clipped outline at both seats. Use a calibrated fixed view with `--wide-calibration`, or use operator measurements. When depth alignment is enabled, an inconclusive depth fit stops the trial.
+
+Assess physical support on the bedding and clearance around the paver before releasing it. A reached flange pose alone gives no evidence of support on uneven sand. After withdrawal, check for rocking, measure the joint at both ends and compare the paver top with its neighbours. Confirm the verdict and save the readings with the camera evidence and motion log under `data/runs/run5/slot-test/`. A released paver that fails inspection needs operator review.
+
 ### Automatic slot selection experiment
 
 `run5 auto` uses the green and yellow herringbone plan as a placement policy. Green marks an empty rectangular slot with a laid edge and at least two adjacent, observed free sides. Yellow marks an observed slot to leave for manual fitting or a later survey. Selection prefers three free sides when the placement would preserve neighbouring entries. The team's `#144 → #143 → #145` example illustrates why slot 144 goes first when all three are reachable. Run 5 recalculates the order from the observed bed at each invocation. The original team preview is on the shared Mac at `data/paving-placement-preview/paving-placement-in-chat.png`.
