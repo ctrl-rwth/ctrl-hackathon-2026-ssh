@@ -135,6 +135,20 @@ def load_pose(store: dict, name: str) -> Pose:
     return Pose(float(s["x"]), float(s["y"]), float(s["z"]), tuple(s["q"]), tuple(s["conf"]))
 
 
+def grid_picks(anchor: Pose, size: str, col_xy, row_xy, col_pitch=98.0, row_pitch=198.0, skip: str = "",
+               dz: float = 0.0) -> list:
+    """Grab poses on the anchor's layer from the brick size alone (Johan's 28 Nov idea: fix one stone, the rest
+    follows from 195 x 95 plus joints). Returns [(label 'c,r', Pose)] closest to the robot base first."""
+    cols, rows = (int(v) for v in size.lower().split("x"))
+    nc, nr = math.hypot(*col_xy), math.hypot(*row_xy)
+    cx, cy, rx, ry = col_xy[0] / nc, col_xy[1] / nc, row_xy[0] / nr, row_xy[1] / nr
+    left_out = {tuple(int(v) for v in c.split(",")) for c in skip.split(";") if c.strip()}
+    cells = [(c, r) for c in range(cols) for r in range(rows) if (c, r) not in left_out]
+    out = [(f"{c},{r}", anchor.moved(c * col_pitch * cx + r * row_pitch * rx, c * col_pitch * cy + r * row_pitch * ry, dz))
+           for c, r in cells]
+    return sorted(out, key=lambda lp: math.hypot(lp[1].x, lp[1].y))
+
+
 def direction(base: Pose, toward: Pose | None = None, xy=None) -> tuple:
     """Unit vector in base x/y: from `base` toward a second taught pose, or the two numbers given."""
     dx, dy = (toward.x - base.x, toward.y - base.y) if toward is not None else (float(xy[0]), float(xy[1]))
@@ -146,23 +160,27 @@ def direction(base: Pose, toward: Pose | None = None, xy=None) -> tuple:
 
 def build_plan(pick: Pose, place: Pose, n: int, place_dir=(0.0, 0.0), pick_dir=(0.0, 0.0), place_pitch=200.0,
                pick_pitch=198.0, per_layer: int | None = None, layer_height=STONE[2], start_layer=0, start=0,
-               carry_z: float | None = None, clear=150.0, places: list | None = None) -> list:
+               carry_z: float | None = None, clear=150.0, places: list | None = None, picks: list | None = None) -> list:
     """One entry per stone: pick pose (pressed height), place pose (seated height), carry height.
     Stone i: stack column i % per_layer, stack layer start_layer + i // per_layer, row spot i, or places[i] when
     the seats are taught one by one (the paving plan's slots in laying order)."""
     per_layer = per_layer or n
     if places is not None and len(places) < n:
         raise SystemExit(f"{n} stones but only {len(places)} taught places")
+    if picks is not None and len(picks) < n:
+        raise SystemExit(f"{n} stones but only {len(picks)} grid picks")
     if n > 1 and place_dir == (0.0, 0.0) and places is None:
         raise SystemExit("more than one stone: give the row direction (--place-dir NAME or --place-dir-xy dx dy)")
-    if min(n, per_layer) > 1 and pick_dir == (0.0, 0.0):
+    if min(n, per_layer) > 1 and pick_dir == (0.0, 0.0) and picks is None:
         raise SystemExit("more than one stone per stack layer: give --pick-dir NAME or --pick-dir-xy dx dy")
     if carry_z is None:  # clear of the stack top (first touch of the taught layer) and of the bed, whichever is higher
-        carry_z = max([pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z] + [p.z for p in places or []]) + clear
+        carry_z = max([pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z] + [p.z for p in places or []]
+                      + [p.z + FIRST_TOUCH_ABOVE_PRESSED for p in picks or []]) + clear
     plan = []
     for i in range(start, n):
         col, layer = i % per_layer, start_layer + i // per_layer
-        pk = pick.moved(col * pick_pitch * pick_dir[0], col * pick_pitch * pick_dir[1], -layer * layer_height)
+        pk = (picks[i] if picks is not None else
+              pick.moved(col * pick_pitch * pick_dir[0], col * pick_pitch * pick_dir[1], -layer * layer_height))
         pl = places[i] if places is not None else place.moved(i * place_pitch * place_dir[0], i * place_pitch * place_dir[1])
         plan.append({"stone": i + 1, "column": col, "layer": layer, "pick": pk, "place": pl, "carry_z": carry_z})
     return plan
@@ -414,6 +432,17 @@ def main(argv=None) -> int:
     ap.add_argument("--place-list", help="comma-separated positions.json names, one seat per stone in this order "
                                          "(the paving plan's taught slots, e.g. plan_137,plan_143,...); PLACE is then "
                                          "only a label")
+    ap.add_argument("--pick-grid", metavar="COLSxROWS",
+                    help="grid picks, no camera: PICK is the hand-set anchor grab (e.g. stack_anchor) and the other stones "
+                         "of its layer follow from the brick size; COLS side by side, ROWS along the long side; taken "
+                         "closest to the robot first")
+    ap.add_argument("--grid-col-xy", nargs=2, type=float, default=(-1.0, 0.0), metavar=("DX", "DY"),
+                    help="grid: base direction from the anchor to the stone beside it (default -x, away from the robot)")
+    ap.add_argument("--grid-row-xy", nargs=2, type=float, default=(0.0, -1.0), metavar=("DX", "DY"),
+                    help="grid: base direction to the next stone along the long side (default -y)")
+    ap.add_argument("--grid-col-pitch", type=float, default=98.0, help="grid: mm per stone side by side (95 + joint)")
+    ap.add_argument("--grid-row-pitch", type=float, default=198.0, help="grid: mm per stone along (195 + joint)")
+    ap.add_argument("--grid-skip", default="", help="grid: cells to leave out, e.g. '1,0;2,1' (col,row from the anchor 0,0)")
     ap.add_argument("--place-dir", help="positions.json name: the row runs from PLACE toward this pose (x/y only)")
     ap.add_argument("--place-dir-xy", nargs=2, type=float, metavar=("DX", "DY"), help="row direction in base x/y")
     ap.add_argument("--place-pitch", type=float, default=200.0, help="mm between row spots (default 200 = 195 + 5)")
@@ -463,8 +492,18 @@ def main(argv=None) -> int:
     recipe = Recipe(carry_speed=a.carry_speed)
     places = ([load_pose(store, n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
               if a.place_list else None)
+    picks = None
+    if a.pick_grid:
+        if a.pick_from_camera:
+            ap.error("--pick-grid or --pick-from-camera, not both")
+        picks = grid_picks(pick, a.pick_grid, a.grid_col_xy, a.grid_row_xy, a.grid_col_pitch, a.grid_row_pitch,
+                           a.grid_skip, -a.start_layer * a.layer_height)
+        print("grid picks, closest to the robot first: " + ", ".join(f"{lab} ({p.x:.0f}, {p.y:.0f})" for lab, p in picks))
+        picks = [p for _, p in picks]
+        if pick_dir == (0.0, 0.0):
+            pick_dir = (0.0, 1.0)   # not used: the grid gives every pick
     plan = build_plan(pick, place, a.stones, place_dir, pick_dir, a.place_pitch, a.pick_pitch, a.per_layer,
-                      a.layer_height, a.start_layer, a.start, a.carry_z, a.clear, places)
+                      a.layer_height, a.start_layer, a.start, a.carry_z, a.clear, places, picks)
 
     kind = "real" if a.real else "sim" if a.sim else "fake"
     print(f"robot: {kind} | pick '{a.pick}', place '{a.place}' | row direction ({place_dir[0]:+.3f}, {place_dir[1]:+.3f}) "

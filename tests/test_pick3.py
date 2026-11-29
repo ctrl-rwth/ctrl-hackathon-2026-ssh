@@ -45,3 +45,14 @@ def test_runner_places_at_the_taught_plan_slots_in_order():
     plan = run.build_plan(pick, slots[0], 2, pick_dir=(0.0, 1.0), places=slots)
     assert [t["place"] for t in plan] == slots
     assert plan[0]["carry_z"] >= -243 + 150
+
+
+def test_grid_picks_follow_the_brick_size_closest_first():
+    from src.paving import run
+    anchor = Pose(-776.0, -151.0, -114.0, (0.5, 0.5, 0.5, 0.5))
+    picks = run.grid_picks(anchor, "3x2", (-1.0, 0.0), (0.0, -1.0), skip="1,0")
+    labels = [lab for lab, _ in picks]
+    assert labels[0] == "0,0" and "1,0" not in labels and len(labels) == 5
+    p = dict(picks)
+    assert (p["2,0"].x, p["2,0"].y, p["2,0"].z) == (-972.0, -151.0, -114.0)
+    assert (p["0,1"].x, p["0,1"].y) == (-776.0, -349.0)
