@@ -25,6 +25,10 @@ from . import pile_model, stack
 from .robot import Pose
 
 SAFE_Z = 300.0   # tool z before any joint move toward the pile
+WRIST_CELL_MM = 20.0                              # wrist-side check: patch size
+WRIST_ZONE_CELLS = (120 / 20) * (240 / 20)        # the zone is 120 mm deep (110-230 behind the tool) x 240 mm wide
+WRIST_HIGH_CELLS = 4                              # this many higher patches (16 cm2) = something solid stands there
+WRIST_MIN_SEEN = 0.6                              # share of the zone the depth must cover, else the pick is refused
 
 
 def detector(kind: str = "depth-first"):
@@ -90,9 +94,30 @@ def sweep_blocked(close, st, s: dict, rise_mm: float = 25.0):
         rel = B[:, :2] - tool
         back, sideways = -(rel @ u), np.abs(rel @ np.array([-u[1], u[0]]))
         zones["wrist side"] = (back >= 110) & (back <= 230) & (sideways <= 120)
+        # 29 Nov 08:10: the wrist sat down on a stack a layer up that was outside the depth view; unseen is not free
+        if zones["wrist side"].sum() < 30:
+            return "the wrist side is outside the depth view: cannot tell whether a higher stone is there"
     for name, m in zones.items():
         if m.sum() >= 30 and np.percentile(z[m], 80) > top + rise_mm:
             return f"something {np.percentile(z[m], 80) - top:.0f} mm higher at the {name}: the gripper would hit it"
+    # the wrist is a rigid body: ONE solid higher patch stops it, and what the camera does not see is not free.
+    # 29 Nov 09:10: a stack one layer up filled < 20 % of the seen wrist zone (80th percentile +24, limit 25) and the
+    # rest of the zone was outside the depth view; the wrist housing landed on that stack.
+    if "wrist side" in zones:
+        m = zones["wrist side"]
+        cells = {}
+        across = rel[m] @ np.array([-u[1], u[0]])            # patches counted from the zone's own corner
+        for cx, cy, cz in zip(np.clip(np.floor((back[m] - 110) / WRIST_CELL_MM), 0, 5).astype(int),
+                              np.clip(np.floor((across + 120) / WRIST_CELL_MM), 0, 11).astype(int), z[m]):
+            cells.setdefault((cx, cy), []).append(cz)
+        meds = [float(np.median(v)) for v in cells.values() if len(v) >= 3]
+        high = [v for v in meds if v > top + rise_mm]
+        if len(high) >= WRIST_HIGH_CELLS:
+            return (f"a patch {max(high) - top:.0f} mm higher at the wrist side ({len(high) * WRIST_CELL_MM ** 2 / 100:.0f} cm2): "
+                    "the wrist would land on it")
+        seen = len(meds) / WRIST_ZONE_CELLS
+        if seen < WRIST_MIN_SEEN:
+            return f"wrist side only {seen:.0%} seen by the camera: cannot tell if the wrist has room"
     return None
 
 

@@ -102,3 +102,37 @@ def test_learn_grip_turns_a_hand_correction_into_the_offset():
     out, along = learn_grip.updated(17.8, 16.1, corr, 1.0)
     # with the new offset the tool goes 10 mm further +x: tool = centre - (out, along)
     assert round(out, 1) == 7.8 and round(along, 1) == 12.1
+
+
+def _sweep_scene(wrist_patch=None, wrist_seen=1.0):
+    """A flat layer at z -170 seen around a stone at (-1000, -150); the camera sits toward +x of the tool, so the wrist
+    side is toward -x. wrist_patch = (x0, x1, y0, y1, z) raises a patch; wrist_seen < 1 cuts the depth view off there."""
+    import numpy as np
+    from src.paving import stack
+    s = stack.site()
+    st = SimpleNamespace(x=-1000.0, y=-150.0, yaw=0.0, top_z=-170.0)
+    tool = stack.tool_xy((st.x, st.y), st.yaw, s)
+    xs, ys = np.meshgrid(np.arange(tool[0] - 300, tool[0] + 200, 5.0), np.arange(tool[1] - 200, tool[1] + 200, 5.0))
+    B = np.c_[xs.ravel(), ys.ravel(), np.full(xs.size, -170.0)]
+    if wrist_patch:
+        x0, x1, y0, y1, z = wrist_patch
+        B[(B[:, 0] >= tool[0] + x0) & (B[:, 0] <= tool[0] + x1) & (B[:, 1] >= tool[1] + y0) & (B[:, 1] <= tool[1] + y1), 2] = z
+    if wrist_seen < 1.0:                                     # the depth view ends partway into the wrist zone
+        B = B[B[:, 0] > tool[0] - 110 - 120 * wrist_seen]
+    cam_in_tool = np.eye(4)
+    close = SimpleNamespace(B=B, cam_in_tool=cam_in_tool)
+    return close, st, s, tool
+
+
+def test_wrist_side_refuses_a_small_higher_patch_and_an_unseen_side(monkeypatch):
+    """29 Nov 09:10: the wrist housing landed on a stack one layer up that filled under 20 % of the seen wrist zone,
+    with the rest of the zone outside the depth view."""
+    import numpy as np
+    from src.paving import pick3, stack
+    monkeypatch.setattr(stack, "camera_xy", lambda tool, yaw, cam: np.asarray(tool) + np.array([100.0, 0.0]))
+    close, st, s, _ = _sweep_scene()
+    assert pick3.sweep_blocked(close, st, s) is None                                    # flat all round: free
+    close, st, s, _ = _sweep_scene(wrist_patch=(-230, -190, -40, 20, -92.0))            # 4 x 6 cm, one layer up
+    assert "wrist" in pick3.sweep_blocked(close, st, s)
+    close, st, s, _ = _sweep_scene(wrist_seen=0.5)                                      # half the zone not seen
+    assert "seen by the camera" in pick3.sweep_blocked(close, st, s)
