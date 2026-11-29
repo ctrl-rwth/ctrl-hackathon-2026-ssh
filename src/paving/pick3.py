@@ -23,7 +23,12 @@ from . import pile_model, stack
 from .robot import Pose
 
 
-def detector():
+def detector(kind: str = "depth-first"):
+    """depth-first = run3's picker (DINO boxes + SAM 2 outlines); dino = run4's (DINO boxes + stack outline fit)."""
+    if kind == "dino":
+        import torch
+        from .pile_dino import JohanDinoDetector
+        return JohanDinoDetector("cuda" if torch.cuda.is_available() else None)
     from .depth_first3 import DepthFirstDetector
     return DepthFirstDetector()
 
@@ -55,6 +60,14 @@ def stone_poses(det, close) -> list:
 
 def choose(det, close, s: dict, out=print):
     """The closest stone that passes every grip check, or None."""
+    if type(det).__name__ == "JohanDinoDetector":
+        from . import pile_dino
+        for st in pile_dino.stones(det.model, close, s, first_ok=True):
+            out(f"  stone ({st.x:.0f}, {st.y:.0f}) top {st.top_z:.0f}, {math.hypot(st.x, st.y):.0f} mm from the base: "
+                + ("OK" if st.ok else st.reason))
+            if st.ok:
+                return st
+        return None
     for pose in stone_poses(det, close):
         st = pile_model.qualify(close, pose, s)
         x, y = pose["centre_xy_mm"]

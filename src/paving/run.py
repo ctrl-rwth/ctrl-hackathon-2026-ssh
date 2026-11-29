@@ -469,7 +469,7 @@ def main(argv=None) -> int:
     ap.add_argument("--scans", nargs=2, type=Path, metavar=("FAR", "CLOSE"),
                     help="saved scans to use in place of the camera (offline rehearsal of --pick-from-camera)")
     ap.add_argument("--stone-near", nargs=2, type=float, metavar=("X", "Y"), help="camera pick: prefer the stone nearest to this")
-    ap.add_argument("--picker", choices=["outline", "depth-first"], default="outline",
+    ap.add_argument("--picker", choices=["outline", "depth-first", "dino"], default="outline",
                     help="camera pick: outline = 28 Nov stack reader; depth-first = run3's picker (pick3.py, needs the "
                          "model environment), closest stone to the robot first")
     ap.add_argument("--scan-pose", default="pile_view", help="depth-first: taught pose for the pile overview")
@@ -537,9 +537,9 @@ def main(argv=None) -> int:
         pick_provider = None
         if a.pick_from_camera:
             from . import stack
-            if a.picker == "depth-first":
+            if a.picker in ("depth-first", "dino"):
                 from . import pick3
-                det = pick3.detector()
+                det = pick3.detector(a.picker)
                 if a.scans:
                     far, close = stack.load_scan(a.scans[0]), stack.load_scan(a.scans[1])
 
