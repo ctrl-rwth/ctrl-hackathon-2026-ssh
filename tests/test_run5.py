@@ -66,11 +66,12 @@ def test_cli_skips_an_unverified_entry_before_pickup(tmp_path, monkeypatch):
     targets = {order: dict(stone=order, place=Pose(-500., y, -215.), pick=pick, carry_z=100.)
                for order, y in [(144, -200.), (143, -100.)]}
     positions = tmp_path / 'positions.json'
-    positions.write_text(json.dumps({'row_pick': vars(pick)}))
+    positions.write_text(json.dumps({name: vars(pick) for name in ('row_pick', 'board_view', 'pile_view')}))
     calibration = tmp_path / 'handeye.json'
     calibration.write_text('{}')
 
-    def discover(planner, _views, _acquire, _directory, _limit, report, _save, **_kwargs):
+    def discover(planner, views, _acquire, _directory, _limit, report, _save, **_kwargs):
+        assert views[:2] == [('bed', 'board_view'), ('pile', 'pile_view')]
         planner.slots = [(dict(laying_order=order), -78.) for order in targets]
         planner.target = targets[144]
         report['target'] = {'stone': 144}
@@ -97,7 +98,8 @@ def test_cli_skips_an_unverified_entry_before_pickup(tmp_path, monkeypatch):
     monkeypatch.setattr(run5.run3, 'stable_capture', lambda *_: SimpleNamespace(tool=[-500., -200., 200.], q=pick.q))
     monkeypatch.setattr(run5.run3, 'require_held_camera_view', lambda *_: None)
     monkeypatch.setattr(run5.run3, 'ask', lambda _: True)
-    assert main(['run5', '--live', '--execute', '--view', 'bed=current', '--marker-xy', '0', '0', '--joint-mm', '1',
+    assert main(['run5', '--live', '--execute', '--bed-view', 'board_view', '--pile-view', 'pile_view',
+                 '--pile-model', 'geometry', '--marker-xy', '0', '0', '--joint-mm', '1',
                  '--handeye', str(calibration), '--positions', str(positions), '--output', str(tmp_path)]) == 0
     report = json.loads(next(tmp_path.glob('live-*/report.json')).read_text())
     assert report['slot_policy'] == 'easy' and report['target']['stone'] == 143

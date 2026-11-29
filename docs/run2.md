@@ -270,10 +270,10 @@ Run from the repository root using the robot laptop's camera and controller envi
 python3 scripts/paving.py run5 --help
 python3 scripts/paving.py run5 --live --bed-survey-goal slot \
   --marker-xy "$MARKER_X_MM" "$MARKER_Y_MM" --joint-mm "$JOINT_MM" \
-  --handeye data/site/handeye.json --pile-view pile_view
+  --handeye data/site/handeye.json --bed-view board_view --pile-view pile_view
 ```
 
-The live preview can move the empty wrist for observations. Add `--execute` during a supervised robot slot after reviewing the preview. If the wrist cannot see the held paver, also add `--wide-calibration PATH`. Run 5 picks and inspects one paver per invocation. After a verified placement, repeat the command to extend the front using fresh observations.
+The live preview can move the empty wrist for observations. Use `board_view` if it is taught for the current marker and parking position, or substitute the correct taught name. `--bed-view current` starts from the current wrist view. Add `--execute` during a supervised robot slot after reviewing the preview. If the wrist cannot see the held paver, also add `--wide-calibration PATH`. Run 5 picks and inspects one paver per invocation. After a verified placement, repeat the command to extend the front using fresh observations.
 
 Replay without connecting to the robot using `--view bed=BED_CAPTURE --view pile=PILE_CAPTURE --view close=CLOSE_CAPTURE` in place of `--live`. Use captures and calibration from the same parking position. For paired inspection replay add `--before-inspection-scan BEFORE --inspection-scan AFTER`. Run folders under `data/runs/run5/` contain the green and yellow overlays, target and slide direction in `report.json`, slot rejection reasons, and `motion.json` for execution.
 

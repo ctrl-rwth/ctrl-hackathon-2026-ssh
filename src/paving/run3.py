@@ -675,6 +675,8 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                              'legacy geometry (default for replays)')
     parser.add_argument('--slot-policy', choices=slot_policies,
                         help='easy requires two adjacent observed free sides and prefers three')
+    parser.add_argument('--bed-view', default='current',
+                        help='initial marker view for automatic survey: current or a taught wrist pose')
     parser.add_argument('--pile-view', default='stack_view_high',
                         help='rough taught pile overview for automatic live discovery at this parking')
     parser.add_argument('--joint-mm', type=float, required=True, help='required free margin around the stone')
@@ -712,7 +714,7 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
     if automatic:
         if not live:
             parser.error('replay requires --view ROLE=SCAN')
-        a.view = [('bed', 'current')]
+        a.view = [('bed', a.bed_view)]
         if a.bed_survey_goal != 'map':
             if a.max_views < 4:
                 parser.error('reserve at least two bed and two pile views for automatic placement discovery')
@@ -777,8 +779,11 @@ def command(argv=None, planning_only=False, *, program='run3', description=__doc
                 detector = DepthFirstDetector()
             else:
                 detector = open_detector(directory)
-        if automatic and a.bed_survey_goal != 'map' and a.pile_view not in poses:
-            raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
+        if automatic:
+            if a.bed_view != 'current' and a.bed_view not in poses:
+                raise ValueError(f'initial marker pose {a.bed_view!r} missing for this parking')
+            if a.bed_survey_goal != 'map' and a.pile_view not in poses:
+                raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
         if live:
             robot = connect(sim=False)
