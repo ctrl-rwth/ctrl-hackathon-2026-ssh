@@ -35,9 +35,10 @@ L, W, H = stack.L, stack.W, stack.H
 HALF = H / 2
 CELL = 10.0
 MIN_CELL_POINTS = 3
-# measured cup-row offset from the flange (Vlad, 28 Nov): only used to tell which side the camera ends up on;
+# cup-row offset from the flange (Vlad, 29 Nov): cups flush against the flange, so out = cup radius 27.5; only used
+# to tell which side the camera ends up on;
 # qualify() applies the planner's own settings afterwards
-CUP_OFFSET = {"out_mm": 30.0, "along_mm": 0.0}
+CUP_OFFSET = {"out_mm": 27.5, "along_mm": 0.0}
 
 
 def camera_points(scan):
