@@ -93,10 +93,74 @@ def test_run5_simulates_both_seats_with_only_taught_placement_poses(tmp_path):
 
     positions = tmp_path / 'positions.json'
     positions.write_text(json.dumps({'plan_158': asdict(SEAT), 'plan_157': asdict(SEAT.moved(dx=-80.))}))
-    assert main(['run5', '--simulate', '--two', '--positions', str(positions), '--output', str(tmp_path)]) == 0
+    assert main(['run5', '--simulate', '--held-only', '--two', '--positions', str(positions), '--output', str(tmp_path)]) == 0
     for order in [158, 157]:
         report_path = next(tmp_path.glob(f'sim-*/plan_{order}/motion.json'))
         report = json.loads(report_path.read_text())
         assert report['result'] == 'done'
         commands = json.loads(report_path.with_name('commands.json').read_text())
         assert [command for command in commands if command[0] == 'vacuum'] == [['vacuum', False]]
+
+
+@pytest.mark.parametrize('leg', ['slide', 'lower'])
+def test_full_cycle_retries_with_the_same_paver(tmp_path, monkeypatch, leg):
+    from src.paving.__main__ import main
+
+    target, = run5_demo.demo_plan({'plan_158': asdict(SEAT)}, [158])
+    _, _, stage, above, _ = run5_demo.waypoints(SEAT, target['slide'], 100.)
+    goal, start = (above, stage) if leg == 'slide' else (SEAT, above)
+    original_move = fake.FakeRobot.move
+    failed = False
+
+    def move(robot, pose, **kw):
+        nonlocal failed
+        if pose == goal and not failed:
+            failed = True
+            pose = goal.moved((start.x-goal.x)/2, (start.y-goal.y)/2, (start.z-goal.z)/2)
+        original_move(robot, pose, **kw)
+
+    monkeypatch.setattr(fake.FakeRobot, 'move', move)
+    positions = tmp_path / 'positions.json'
+    positions.write_text(json.dumps({'plan_158': asdict(SEAT), 'row_pick': asdict(Pose(-790., -140., -119.))}))
+    assert main(['run5', '--simulate', '--positions', str(positions), '--output', str(tmp_path)]) == 0
+    report = next(tmp_path.glob('sim-*/plan_158/motion.json'))
+    motion = json.loads(report.read_text())
+    commands = json.loads(report.with_name('commands.json').read_text())
+    events = json.loads(report.with_name('placement.json').read_text())
+    assert failed and motion['placed'] == 1
+    assert [cmd for cmd in commands if cmd[0] == 'vacuum'] == [['vacuum', False], ['vacuum', True], ['vacuum', False]]
+    assert sum(event['event'] == 'blocked' for event in events) == 1
+    assert sum(event.get('step') == 'vertical withdrawal with held paver' for event in events) == 1
+
+
+def test_live_command_uses_run3_wrist_picker(tmp_path, monkeypatch):
+    from src.paving.__main__ import main
+
+    pick = Pose(-790., -140., -119.)
+    robot = fake.FakeRobot(start=pick.moved(dz=300.), time_scale=0., verbose=False, limits=run5_demo.REPLAY_BOX)
+    positions = tmp_path / 'positions.json'
+    positions.write_text(json.dumps({'plan_158': asdict(SEAT), 'row_pick': asdict(pick)}))
+    calibration = tmp_path / 'handeye.json'
+    calibration.write_text('{}')
+    recorded = []
+
+    def capture(_robot, _settings, _calibration, name, _folder):
+        recorded.append(name)
+        return SimpleNamespace(B=np.empty((0, 3)), name=name)
+
+    def camera_pick(rb, _store, _folder, *, grab, **_):
+        assert rb is robot
+        grab('far')
+        grab('close')
+        return pick, None
+
+    monkeypatch.setattr(run5_demo, 'connect', lambda **_: robot)
+    monkeypatch.setattr(run5_demo.run, 'workspace_box', lambda _: run5_demo.REPLAY_BOX)
+    monkeypatch.setattr(run5_demo.run3, 'ask', lambda _: True)
+    monkeypatch.setattr(run5_demo.run3, 'stable_capture', capture)
+    monkeypatch.setattr(run5_demo.pick3, 'detector', lambda: object())
+    monkeypatch.setattr(run5_demo.pick3, 'camera_pick', camera_pick)
+    monkeypatch.setattr(run5_demo.time, 'sleep', lambda _: None)
+    assert main(['run5', '--live', '--execute', '--positions', str(positions), '--handeye', str(calibration),
+                 '--output', str(tmp_path)]) == 0
+    assert recorded == ['far', 'close', 'before', 'after']

@@ -1,4 +1,4 @@
-"""Place an already-held paver at a taught demo seat."""
+"""Pick with Run 3 and slide into a taught demo seat."""
 from __future__ import annotations
 
 import argparse
@@ -12,9 +12,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import plan2, run, run3, stack
+from . import pick3, plan2, run, run3, stack
 from .config import POSITIONS, RUNS, WRIST_PORT_2D, WRIST_PORT_3D
-from .robot import RobotError, connect, fake
+from .robot import Pose, RobotError, connect, fake
 
 # Open sides for each taught seat in the recorded parking orientation.
 SLOTS = {158: (1, 0), 157: (-1, -1)}
@@ -78,6 +78,65 @@ def wrist_evidence(scan, target, settings):
             'median_surface_z_mm': float(np.median(medians)) if medians else None}
 
 
+def place_paver(robot, seat, slide, box, confirm, capture=None, record=lambda *_: None):
+    """Retry a confirmed, in-path short motion while the same paver remains held."""
+    carry_z = robot.pose().z
+    high, approach, stage, above, seat = waypoints(seat, slide, carry_z)
+    aligned = seat.moved(dz=carry_z - seat.z)
+    if any(not box[k][0] <= getattr(pose, k) <= box[k][1]
+           for pose in (aligned, high, approach, stage, above, seat) for k in 'xyz'):
+        raise RobotError('placement path is outside the workspace')
+    run3.require_recovery_pose(robot.pose(), aligned, 'above taught demo seat', position_mm=.75)
+
+    def move(goal, speed, label):
+        run3.reviewed_move(robot, goal, box, label, confirm=False, speed=speed)
+        run3.require_recovery_pose(robot.pose(), goal, label, position_mm=.75, rotation_deg=.5)
+        record('reached', step=label, pose=asdict(robot.pose()))
+
+    def check(prompt, pose):
+        if not confirm(prompt):
+            raise run.Stopped(prompt)
+        run3.require_recovery_pose(robot.pose(), pose, 'pose during operator review', position_mm=.75, rotation_deg=.5)
+
+    for attempt in range(run3.MAX_DESCENT_RETRIES + 1):
+        move(high, 20., 'stage sideways while high')
+        if capture:
+            record('wrist', **capture('before' if attempt == 0 else f'retry_{attempt}'))
+        check('Clear space on the open side? Lower to the slide height?', high)
+        move(approach, 30., 'lower above open entry')
+        legs = ((approach, stage, None, 'lower to 40 mm above bedding'),
+                (stage, above, 'Confirm clear horizontal path. Slide?', 'slide horizontally above the taught seat'),
+                (above, seat, 'Confirm clear joints. Lower vertically the final 40 mm?', 'lower vertically to the taught seat'))
+        for start, goal, prompt, label in legs:
+            if prompt:
+                check(prompt, start)
+            try:
+                move(goal, LOW_SPEED, label)
+            except RobotError as exc:
+                here = robot.pose()
+                a = np.array([start.x, start.y, start.z])
+                axis = np.array([goal.x, goal.y, goal.z]) - a
+                fraction = (np.array([here.x, here.y, here.z]) - a) @ axis / (axis @ axis)
+                if not .75 / np.linalg.norm(axis) < fraction < 1. - .75 / np.linalg.norm(axis):
+                    raise
+                run3.require_recovery_pose(here, Pose(*(a + fraction * axis), start.q, start.conf),
+                                           'blocked motion path', position_mm=.75, rotation_deg=.5)
+                record('blocked', attempt=attempt + 1, step=label, pose=asdict(here), error=str(exc))
+                if attempt == run3.MAX_DESCENT_RETRIES:
+                    raise RobotError('Run 5 placement retry limit reached') from exc
+                check('Confirm contact, paver still held and vertical withdrawal clear. Restore Auto and RAPID if stopped. Lift?', here)
+                if robot.state().op_mode.upper() != 'AUTO':
+                    raise RobotError('controller must be in Auto for recovery')
+                apex = here.moved(dz=carry_z - here.z)
+                move(apex, 10., 'vertical withdrawal with held paver')
+                check('Confirm the obstruction is cleared, the paver remains centred and the taught seat is valid. Retry placement?', apex)
+                break
+        else:
+            check('Confirm the paver is supported by the bedding. Release suction?', seat)
+            robot.vacuum(False)
+            return
+
+
 def execute_held(robot, target, box, confirm, capture=None, save=lambda _: None, sleep=time.sleep):
     """Transfer a held paver, slide at constant Z, then lower and release at the taught seat."""
     seat = target['place']
@@ -116,23 +175,14 @@ def execute_held(robot, target, box, confirm, capture=None, save=lambda _: None,
         if robot.pose() != aligned_high:
             run.go_above(robot, seat, carry_z, run.Recipe(), True, step)
         run3.require_recovery_pose(robot.pose(), aligned_high, 'above taught demo seat', position_mm=.75)
-        move(high, 20., 'stage sideways while high')
-        if capture is not None:
-            report['wrist'].append(capture('before'))
+        def record(event, **entry):
+            if event == 'wrist':
+                report['wrist'].append(entry)
+            else:
+                report['reached'].append({'event': event, **entry})
             save(report)
-        check('Confirm there is clear space on the open side. Lower to the slide height?')
-        run3.require_recovery_pose(robot.pose(), high, 'confirm clear staging path', position_mm=.75)
-        move(approach, 30., 'lower above open entry')
-        move(stage, LOW_SPEED, 'lower to 40 mm above bedding')
-        check('Confirm the held paver and cups have clearance along the horizontal path. Slide?')
-        run3.require_recovery_pose(robot.pose(), stage, 'confirm horizontal slide', position_mm=.75)
-        move(above, LOW_SPEED, 'slide horizontally above the taught seat')
-        check('Check alignment and clear joints. Lower vertically the final 40 mm?')
-        run3.require_recovery_pose(robot.pose(), above, 'confirm final vertical descent', position_mm=.75)
-        move(seat, LOW_SPEED, 'lower vertically to the taught seat')
-        check('Confirm the paver rests flat on the bedding. Release suction?')
-        run3.require_recovery_pose(robot.pose(), seat, 'verify seated pose before release', position_mm=.75, rotation_deg=.5)
-        robot.vacuum(False)
+
+        place_paver(robot, seat, target['slide'], box, confirm, capture, record)
         report['suction_left_on'] = False
         report['result'] = 'released'
         save(report)
@@ -156,15 +206,20 @@ def main(argv=None):
     targets.add_argument('--slot', type=int, choices=SLOTS, help='taught seat (default: 158)')
     targets.add_argument('--two', action='store_true', help='preview or simulate both seats, 158 then 157')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--execute', action='store_true', help='place the paver that is already held on the real robot')
-    mode.add_argument('--simulate', action='store_true', help='start with a held paver on a simulated robot')
+    mode.add_argument('--execute', action='store_true', help='run the full pick-and-place cycle on the real robot')
+    mode.add_argument('--simulate', action='store_true', help='rehearse a cycle on a simulated robot')
     parser.add_argument('--wrist-recording', type=Path, action='append', help='saved wrist RGB-D view for simulation review, repeat to add views')
+    parser.add_argument('--held-only', action='store_true', help='start with a held paver for placement isolation')
+    parser.add_argument('--live', action='store_true', help='use live wrist capture with --execute')
+    parser.add_argument('--pile-view', default='pile_view')
     parser.add_argument('--positions', type=Path, default=POSITIONS)
     parser.add_argument('--handeye', type=Path, default=stack.HANDEYE_CANDIDATES[0])
     parser.add_argument('--output', type=Path, default=RUNS / 'run5' / 'demo')
     a = parser.parse_args(argv)
-    if a.execute and a.two:
+    if a.held_only and a.execute and a.two:
         parser.error('select one live seat per handoff of a held paver')
+    if a.live and not a.execute:
+        parser.error('--live requires --execute')
     if a.wrist_recording and not a.simulate:
         parser.error('--wrist-recording requires --simulate')
     orders = list(SLOTS) if a.two else [a.slot or 158]
@@ -188,13 +243,14 @@ def main(argv=None):
                 raise RobotError('live workspace or motion state unavailable')
         else:
             box = REPLAY_BOX
+        detector = pick3.detector() if a.execute and not a.held_only else None
         recordings = [run3.load_recording(path, a.handeye, wrist_only=True) for path in a.wrist_recording or []]
 
         def confirm(question):
             if not a.execute:
                 return True
             try:
-                return run3.ask(question)
+                return run3.ask(question.removesuffix(' [y/N] '))
             except EOFError:
                 return False
 
@@ -205,8 +261,9 @@ def main(argv=None):
                 seat = target['place']
                 start = seat.moved(dx=20., dz=target['carry_z'] - seat.z + 20.)
                 robot = fake.FakeRobot(start=start, time_scale=0., verbose=False, limits=box)
-                robot.vacuum(True)
-                robot.log.clear()
+                if a.held_only:
+                    robot.vacuum(True)
+                    robot.log.clear()
                 evidence = [wrist_evidence(scan, target, settings) for scan in recordings]
                 (folder / 'archived-wrist.json').write_text(json.dumps(evidence, indent=2))
 
@@ -226,14 +283,46 @@ def main(argv=None):
                 pending.replace(folder / 'motion.json')
 
             sleep = time.sleep if a.execute else lambda _: None
-            report = execute_held(robot, target, box, confirm, capture if a.execute else None, save, sleep)
+            if a.held_only:
+                report = execute_held(robot, target, box, confirm, capture if a.execute else None, save, sleep)
+            else:
+                pick = run.load_pose(store, settings['ref_pose'])
+                cycle = {**target, 'pick': pick, 'column': 0, 'layer': 0,
+                         'carry_z': max(target['carry_z'], pick.z + run.FIRST_TOUCH_ABOVE_PRESSED + 150.)}
+                errors = run.check_plan([cycle], box, run.Recipe())
+                if errors or any(not box[k][0] <= getattr(p, k) <= box[k][1]
+                                 for p in waypoints(target['place'], target['slide'], cycle['carry_z']) for k in 'xyz'):
+                    raise ValueError(', '.join(errors) or 'placement path is outside workspace')
+                events = []
+
+                def record(event, **entry):
+                    events.append({'event': event, **entry})
+                    (folder / 'placement.json').write_text(json.dumps(events, indent=2))
+
+                def camera_pick(rb, _):
+                    return pick3.camera_pick(rb, store, folder, s=settings, det=detector, scan_pose=a.pile_view,
+                                             box=box, grab=lambda name: run3.stable_capture(
+                                                 rb, settings, calibration, name, folder))[0]
+
+                def set_down(rb, x, y, touch_z, q, conf, *, slide):
+                    seat = Pose(x, y, touch_z + run.FIRST_TOUCH_ABOVE_PRESSED, q, conf)
+                    place_paver(rb, seat, slide, box, confirm, capture if a.execute else None, record)
+                    sleep(1.)
+
+                def held(rb, info):
+                    return confirm(f"Is stone {info['stone']} flat, centred and held by both cups?") if a.execute else run.held_auto(rb, info)
+
+                report = run.run(robot, [cycle], held_check=held, confirm=confirm, log_path=folder / 'motion.json',
+                                 sleep=sleep, pick_provider=camera_pick if a.execute else None, box=box, place_held=set_down)
+                if report['result'] == 'done' and a.execute:
+                    record('wrist after', **capture('after'))
             if a.simulate:
                 (folder / 'commands.json').write_text(json.dumps(robot.log, default=vars, indent=2))
             print(f"plan_{target['stone']}: {report['result']}")
             if report['result'] != 'done':
                 if report.get('error'):
                     print(report['error'])
-                if report['suction_left_on']:
+                if report.get('suction_left_on'):
                     print('Inspect and support the held paver. Suction has not been released by the program.')
                 return 130 if report['result'] == 'interrupted' else 2
         return 0
