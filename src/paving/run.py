@@ -459,8 +459,9 @@ def main(argv=None) -> int:
     ap.add_argument("--carry-z", type=float, help="tool z for the carry (default: higher of stack top / seat + --clear)")
     ap.add_argument("--clear", type=float, default=150.0, help="default carry height above the higher side, mm")
     ap.add_argument("--carry-speed", type=float, default=Recipe.carry_speed, help="carry speed WITH a stone")
-    ap.add_argument("--confirm", choices=["once", "each"], default="once",
-                    help="with --real: ask once before the run (default) or before every stone")
+    ap.add_argument("--confirm", choices=["once", "each", "none"], default="once",
+                    help="with --real: ask once before the run (default), before every stone, or never (none: the "
+                         "operator watches with the stop button)")
     ap.add_argument("--pick-from-camera", action="store_true",
                     help="read the stack with the wrist camera before every stone and pick the stone it finds "
                          "(the taught PICK pose then only gives the carry height). Needs --real, or --scans")
