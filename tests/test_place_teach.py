@@ -98,7 +98,9 @@ def test_no_release_when_the_switch_to_auto_moved_the_arm(tmp_path, monkeypatch)
     steps = iter(["manual", "auto"])
 
     def operator(_prompt):
-        if next(steps) == "auto":
+        if next(steps) == "manual":
+            arm.p = seat                                      # seated by hand
+        else:
             arm.p = Pose(arm.p.x + 10, arm.p.y, arm.p.z, arm.p.q, arm.p.conf)
         return "y"
     monkeypatch.setattr(place_teach, "key", operator)
@@ -110,3 +112,24 @@ def test_no_release_when_the_switch_to_auto_moved_the_arm(tmp_path, monkeypatch)
     except RobotError:
         pass
     assert arm.suction
+
+
+def test_hand_seat_is_not_saved_while_the_stone_is_still_up(tmp_path, monkeypatch):
+    seats = _store(tmp_path)
+    seat = seats.pose("plan_4")
+    arm = Arm(Pose(seat.x, seat.y, seat.z + 200, seat.q, seat.conf), block_z=seat.z + 40)
+    steps = iter(["too early", "seated", "auto"])
+
+    def operator(_prompt):
+        step = next(steps)
+        if step == "too early":
+            arm.p = Pose(seat.x, seat.y, seat.z + 60, seat.q, seat.conf)   # key pressed before the stone is down
+        elif step == "seated":
+            arm.p = seat
+        return "y"
+    monkeypatch.setattr(place_teach, "key", operator)
+    monkeypatch.setattr(place_teach.time, "sleep", lambda *_: None)
+    placer = place_teach.make_placer({}, ["plan_4"], [seat], seats, {}, out=lambda *_: None)
+    placer(arm, seat.x, seat.y, seat.z - 17, seat.q, seat.conf)
+    store = json.loads((tmp_path / "positions.json").read_text())
+    assert abs(store["plan_4"]["z"] - seat.z) < 1 and not arm.suction
