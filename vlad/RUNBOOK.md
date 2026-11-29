@@ -234,6 +234,132 @@ vlad/.venv/bin/python vlad/block_detection/pick_pipeline.py --live --real
 
 ---
 
+## 5C. Забор методом «сначала глубина, потом модель» — полный запуск на роботе
+
+Код: `src/paving/pile_depth_first.py` (в общем пайплайне `run2` / `plan2`, ключ `--pile-model depth-first`),
+отдельная версия с картинками — `vlad/block_detection/depth_first_pick.py`.
+
+**Что делает.** Обзор стопки → по одной глубине самая высокая ровная площадка размером с камень (камни,
+лежащие сверху наискосок, не считаются), ближайшая к руке → камера встаёт ~0,5 м над этой площадкой →
+близкий кадр → модель (Grounding DINO + SAM 2) выбирает лучший целый ровный камень 195 × 95 верхнего слоя →
+поворот кисти (0 / 180°) так, чтобы камера была над более низкой стороной → штатные проверки
+(`pile_model.qualify` → `stack.check_grip`: обе присоски на ровной глубине, рядом нет камня выше, под камерой
+≥ 30 мм запаса) → захват.
+
+### Шаг 0. Где запускать
+
+- Компьютер, к которому подключены **контроллер робота** (`192.168.125.1`) и **блок камер** (`192.168.0.69`).
+  На общем Mac это сейчас делается из учётной записи nicolaslee или из его ВМ:
+  `ssh paving-vm`, затем `cd /Users/Shared/ctrlteam/ctrl-team-ssh`, Python — `/opt/paving/venv/bin/python`.
+  (В учётной записи `vlad` нет прав на `scripts/.env` — там адрес и пароль контроллера.)
+- В ВМ модели (DINO, SAM 2) считаются на Mac. Для этого в ВМ перед запуском:
+  ```sh
+  export PAVING_MAC_PYTHON=/Users/Shared/ctrlteam/ctrl-team-ssh/vlad/.venv/bin/python
+  export PAVING_MAC_HF_CACHE=/Users/vlad/.cache/huggingface/hub
+  ```
+  (так читает `src/paving/pile_runtime.py`). Если запускаете прямо на Mac — этого не нужно, но Python должен
+  видеть модели: `export HF_HUB_CACHE=/Users/vlad/.cache/huggingface/hub HF_HUB_OFFLINE=1`.
+- Робот: режим **AUTO**, моторы включены, программа PavingServer запущена. Проверка (ничего не двигает):
+  ```sh
+  python3 scripts/paving.py status
+  python3 scripts/paving.py setup start        # если программа не запущена
+  ```
+- Код метода должен быть в той папке, откуда запускаете (если на другом ноутбуке — после коммита и `git pull`).
+
+### Шаг 1. «НОВЫЙ.json» — калибровка камеры на руке (обязательно перед живым захватом)
+
+`--handeye ФАЙЛ` — это файл калибровки **«камера → фланец робота»** (hand-eye): объектив камеры и где камера
+стоит на руке. Без верного файла все координаты из камеры ошибаются (28.11 — на 85–395 мм, потому что камеру
+сдвинули). Его нужно сделать заново после каждого перекрепления камеры:
+
+1. Закрепить камеру. Положить доску ChArUco (`johan/paving/calibration/charuco_A3.pdf`, распечатать 100 %)
+   ровно и неподвижно в поле зрения камеры в текущей позе руки.
+2. Из папки Johan, его окружением:
+   ```sh
+   cd johan/paving
+   .venv/bin/python scripts/handeye.py check      # доска видна? (рука не двигается)
+   .venv/bin/python scripts/handeye.py collect    # рука сама объезжает ~24 позы вокруг текущей, снимает доску
+   .venv/bin/python scripts/handeye.py solve      # считает объектив и камера -> фланец
+   cd ../..
+   ```
+   Результат — `johan/paving/calibration/handeye.json` (ошибка в пикселях печатается; хорошо — около 1 px,
+   `--max-px 2.0` отбрасывает плохие кадры).
+3. Это и есть «НОВЫЙ.json». Его можно передавать как `--handeye johan/paving/calibration/handeye.json`
+   или скопировать в `data/site/handeye.json` — тогда `run2` возьмёт его сам. Для живого запуска файл обязателен.
+4. Проверка одной точкой: подвести присоску к отмеченному углу камня, `python3 scripts/paving.py capture --camera none
+   --label touch_corner`, и сравнить с тем, где этот угол видит камера. Ошибка должна быть < 5 мм.
+
+> Старые записи (кадры до перекалибровки) воспроизводятся только со **старым** файлом: `run2` сверяет его
+> отпечаток с записанным в `meta.json`.
+
+### Шаг 2. Что ещё проверить
+
+- **Поза обзора стопки** `stack_view_high` (по умолчанию `--pile-view`): рука ~800 мм над стопкой, в кадре вся
+  стопка. После переезда Husky — обучить заново: подвести руку и
+  `python3 scripts/paving.py positions save stack_view_high "обзор стопки"`. Список поз: `positions list`.
+- **Высота захвата.** Захват идёт по сетке слоёв от точки отсчёта в `src/paving/stack.py` (`SITE`):
+  `layer_top_z = -164` (верх слоя, как его читает близкая глубина) и `pressed_z = -119` (фланец при прижатии на
+  этом слое). Проверить одним медленным касанием верхнего камня; при расхождении — поправить эти два числа.
+- **`--marker-xy X Y`** — обязательный параметр `run2`: где на плане (мм) лежит **левый нижний угол напечатанного
+  узора** маркерной доски, по которой `run2` находит поле. 28.11 доска лежала в начале плана → `--marker-xy 0 0`.
+  Для проверки одного только забора поле не нужно, но параметр всё равно указывается.
+- **`--joint-mm`** — требуемый зазор вокруг камня на месте укладки (мм), например 3.
+
+### Шаг 3. Предпросмотр забора (рука только смотрит, камень не берётся)
+
+```sh
+python3 scripts/paving.py run2 --live --pile-model depth-first \
+  --handeye johan/paving/calibration/handeye.json --marker-xy 0 0 --joint-mm 3 \
+  --view pile=stack_view_high --view close=candidate --view close=candidate
+```
+
+Что произойдёт: рука едет в `stack_view_high` → кадр → площадка по глубине → **вопрос оператору** → камера над
+площадкой → близкий кадр → выбор камня и проверки; если камень не прошёл — второй `close=candidate` смотрит
+следующий. Каждое движение подтверждается в терминале (`y`).
+
+Результат: папка `data/runs/plan2/live-…/`: `report.json` (в `views[]` → `pile_models`: найденный камень, его
+центр, высота, поворот, причина отказа), картинки кадров. В конце будет «insufficient evidence: bed» — это
+нормально, мы не снимали поле; важно, что найден камень (`pickup` / `grip_ok: true`).
+
+### Шаг 4. Полный цикл (взять и положить по плану, под контролем оператора)
+
+```sh
+python3 scripts/paving.py run2 --live --execute --pile-model depth-first \
+  --handeye johan/paving/calibration/handeye.json --marker-xy 0 0 --joint-mm 3
+```
+
+Без `--view` порядок автоматический: съёмка поля → `pile=stack_view_high` → `close=candidate` (несколько раз) →
+подход над камнем → прямо вниз → прижатие → вакуум → подъём и **оператор подтверждает, что камень держится** →
+перенос → укладка на место из плана → осмотр. Видео — с начала захвата до осмотра.
+
+### Если остановилось (причина в `report.json`)
+
+| Сообщение | Что значит | Что делать |
+|---|---|---|
+| `no complete, flat 195 x 95 stone on the top level` | в близком кадре нет целого ровного камня верхнего слоя | ещё один `close=candidate` или другой обзор |
+| `top not flat (… tilt …)` | `check_grip` видит наклон > 4° относительно робота | почти всегда — неверная калибровка (шаг 1) |
+| `camera housing has no room…` | с обеих сторон камня соседи той же высоты, камера упрётся | брать камень с края стопки |
+| `missing or uneven depth at a suction cup` | под присоской нет ровной глубины | другой камень |
+| `close scan repeats the overview camera position` | близкий кадр снят с места обзора | нужен `close=candidate`, а не повтор позы |
+
+Ограничение: в общем пайплайне камень берётся **горизонтально** (наклон инструмента не подстраивается под
+камень); это есть только в отдельной версии `vlad/block_detection/depth_first_pick.py`.
+
+### Без робота (для проверки)
+
+```sh
+# отдельная версия с картинками stage1.jpg / stage2.jpg
+vlad/.venv/bin/python vlad/block_detection/depth_first_pick.py \
+  --overview data/runs/phase1-bed-pile-ryE24a/wrist-captures/204748_pile_one_high \
+  --close data/runs/phase1-bed-pile-ryE24a/wrist-captures/204835_pile_close --out <папка>
+# то же через общий планировщик
+vlad/.venv/bin/python scripts/paving.py plan2 --marker-xy 0 0 --joint-mm 3 --pile-model depth-first \
+  --view pile=data/runs/phase1-bed-pile-ryE24a/wrist-captures/204748_pile_one_high \
+  --view close=data/runs/phase1-bed-pile-ryE24a/wrist-captures/204835_pile_close
+```
+
+---
+
 ## 6. Порядок на следующем слоте с роботом
 
 1. Закрепить камеру, перекалибровать handeye, одно касание угла камня (шаг 1).
