@@ -672,7 +672,10 @@ def main(argv=None) -> int:
                 sides[int(k)] = tuple(int(float(c)) for c in v.split(","))
             names = [n.strip() for n in a.place_list.split(",") if n.strip()]
             events = []
-            hooks = dict(place_held=place_teach.make_placer(box, names, places, seats, sides, events=events))
+            # --confirm none: run5's step questions answered yes (Johan: "put it down by yourself, we only intervene
+            # when you are wrong"); a failed set-down still stops and asks for the hand seat
+            auto = (lambda text: (print(text, "-> yes"), True)[1]) if a.confirm == "none" else place_teach.ask_key
+            hooks = dict(place_held=place_teach.make_placer(box, names, places, seats, sides, ask=auto, events=events))
             print("placer mixed: " + ", ".join(f"{n} {'diagonal ' + str(sides[place_teach.slot_number(n)]) if place_teach.slot_number(n) in sides else 'straight down'}"
                                                for n in names[a.start:a.start + a.stones]))
         if a.learn_place:
