@@ -8,11 +8,13 @@ LIMITS = {"x": (-1500, -300), "y": (-800, 800), "z": (50, 900)}  # same defaults
 
 
 class FakeRobot:
-    def __init__(self, start: Pose = Pose(-1294.7, -143.3, 667.7), time_scale: float = 0.1, verbose: bool = True):
+    def __init__(self, start: Pose = Pose(-1294.7, -143.3, 667.7), time_scale: float = 0.1, verbose: bool = True,
+                 *, limits=None):
         self._pose = start
         self._vacuum = False
         self.time_scale = time_scale  # 0.1 = ten times faster than real
         self.verbose = verbose
+        self.limits = limits
         self.log: list[tuple] = []
 
     def state(self) -> RobotState:
@@ -26,7 +28,8 @@ class FakeRobot:
         return [-154.8, 74.7, -23.2, 0.7, 35.9, -241.7]
 
     def move(self, target: Pose, speed: float = 50.0, linear: bool = True, timeout: float = 60.0) -> None:
-        for axis, (lo, hi) in LIMITS.items():
+        limits = LIMITS if self.limits is None else self.limits
+        for axis, (lo, hi) in limits.items():
             if not lo <= getattr(target, axis) <= hi:
                 raise RobotError("target outside workspace limits")
         speed = max(1.0, min(speed, 100.0))

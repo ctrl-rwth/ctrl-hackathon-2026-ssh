@@ -93,9 +93,10 @@ def offline_pick(far, close, store: dict, s: dict | None = None, det=None, out=p
 
 
 def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None = None, det=None, out=print,
-                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None):
+                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None, accept=None):
     """With the robot: overview at the scan pose, close looks above the nearest areas. Returns (pick Pose, Stone)
-    or (None, None). Moves only to the scan pose and the close-look poses, never down to a stone."""
+    or (None, None). An optional accept(stone, close) can require another check before selecting it.
+    Moves only to the scan pose and the close-look poses, never down to a stone."""
     s = s or stack.site()
     for name in (s["ref_pose"], scan_pose):
         if name not in store:
@@ -121,8 +122,9 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
             continue
         out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
         robot.move(look, speed=40, linear=True)
-        st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out)
-        if st is not None:
+        close = grab(f"close_{area['x']:.0f}_{area['y']:.0f}")
+        st = choose(det, close, s, out)
+        if st is not None and (accept is None or accept(st, close)):
             pk = stack.pick_pose(st, ref, s)
             out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "
                 f"turned {st.yaw:.1f} deg")

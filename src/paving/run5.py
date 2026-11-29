@@ -255,5 +255,8 @@ def execute_placement(robot, planner, reference, view_pose, handeye, tolerances,
 
 
 def main(argv=None):
+    if argv and argv[0] == 'demo':
+        from .run5_demo import main as demo
+        return demo(argv[1:])
     return run3.command(argv, program='run5', description=__doc__, planner_type=Planner,
                         slot_policies=('easy',), placement_runner=execute_placement, try_next_slot=True)

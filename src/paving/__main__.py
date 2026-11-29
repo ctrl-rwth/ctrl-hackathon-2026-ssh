@@ -49,7 +49,7 @@ COMMANDS = {
     "run2": (camera_run, "Replay camera discovery or run a supervised live cycle."),
     "run3": (camera_run3, "run2 as run live on 29 Nov night (depth-first, frozen reference)."),
     "run4": (camera_run4, "run3 with Johan's stack picker + Grounding DINO for the pile (no SAM)."),
-    "run5": (camera_run5, "Slide one paver into a depth-checked easy slot on the laying front."),
+    "run5": (camera_run5, "Slide into an easy slot, or use 'run5 demo' to place at the taught demo spots."),
     "learn-grip": (grip_learning, "Learn the grab offset from the operator's hand corrections."),
     "learn-slide": (learn_slide, "Learn the diagonal set-down from a recorded hand-guided insertion."),
     "status": (cli.status, "Read the controller state and tool position."),

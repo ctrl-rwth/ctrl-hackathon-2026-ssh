@@ -253,6 +253,31 @@ After the offline inspection checks and both one-stone setups pass, use a clearl
 
 ## Run 5 open-front slide-in
 
+### Five-minute demo with taught seats
+
+Use `run5 demo` to place one paver at `plan_158`, or add `--two` for `plan_158 → plan_157`. The field runs used the Run 3 wrist-camera picker with the `row` runner. The placement seats were hand-taught and saved in `data/site/positions.json`. The camera selected the pickup. The fixed demo follows that division of work.
+
+| Seat | Saved tool XYZ in ABB base mm | Plan frontier |
+|---|---:|---|
+| `plan_158` | (166.3, −738.1, −292.5) | Three open sides in the recorded layout |
+| `plan_157` | (−95.5, −714.3, −294.0) | Two adjacent open sides after `plan_158` |
+
+Check the current occupancy and joint fit in person. The numbers are from the previous parking. To update a seat, hand-guide the arm in manual mode with a centred paver flat on the bedding at the intended joint, then save the flange pose with `python3 scripts/paving.py positions save plan_158` or `plan_157` while the arm is stationary. Save at seating height with the stone supported by the bedding. The existing recorded seats can be reused at the same parking after checking their fit.
+
+```sh
+python3 scripts/paving.py run5 demo --help
+python3 scripts/paving.py run5 demo --slot 158
+python3 scripts/paving.py run5 demo --slot 158 --execute
+```
+
+Without `--execute`, the command prints the taught targets. For the live demo, the wrist camera picks from the selected taught pile layer (`--pick-layer 0` by default). Two close looks must agree on robust interior depth before the tool descends. Placement takes its XY, orientation and seated Z from the taught pose. It saves a wrist photo over the open entry for review. The motion stages 25 mm away per open axis at carry height, lowers the paver until its underside is nominally 40 mm above the bedding, slides horizontally at 5 mm/s to the taught XY, then descends vertically at 5 mm/s with suction on. The operator confirms clear joints and flat seating, and the controller's final pose is checked before release. A stopped or short slide retains suction. At 40 mm, a paver still overlaps an adjacent paver vertically, so preserve the measured joint clearance throughout the slide.
+
+Rehearse with `--replay FAR.npz CLOSE.npz --recorded-stone X Y TOP_Z YAW`, the matching `--handeye` file and the archived `--positions` and `--stack` settings. One wrist pair and recorded detection is required per requested seat. Replay reruns the depth checks and simulates the arm commands. It uses the saved detector output as input. Live uses the Run 3 picker and captures an independent second close look. Run logs are under `data/runs/run5/demo/`.
+
+The 04:21 learn-grip wrist pair completed the `plan_158` motion replay. The 03:19 Run 3 wrist pair completed the `plan_157` motion replay using its earlier calibration and the recorded lower pile layer. The simulator found joint solutions along both local placement paths. On the 04:21 close recording, the height check tolerated isolated 100 mm spikes and refused a simulated 78 mm layer jump or missing depth. These recordings show the pile. The real slide, measured joint clearance and release still need an on-site demonstration.
+
+### Automatic slot selection
+
 Run 5 uses the green and yellow herringbone plan as a placement policy. Green marks an empty rectangular slot with a laid edge and at least two adjacent, observed free sides. Yellow marks an observed slot to leave for manual fitting or a later survey. Selection prefers three free sides when the placement would preserve neighbouring entries. The team's `#144 → #143 → #145` example illustrates why slot 144 goes first when all three are reachable. Run 5 recalculates the order from the observed bed at each invocation. The original team preview is on the shared Mac at `data/paving-placement-preview/paving-placement-in-chat.png`.
 
 ### Placement sequence
