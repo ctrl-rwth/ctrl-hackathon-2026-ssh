@@ -464,6 +464,13 @@ def main(argv=None) -> int:
                     help="diagonal set-down: lower the stone at seat + (DX, DY) base mm down to DZ above the seat in free "
                          "space, then slide it diagonally into the slot; learn the numbers from a hand demonstration with "
                          "scripts/paving.py learn-slide")
+    ap.add_argument("--placer", choices=["straight", "run5"], default="straight",
+                    help="set-down: straight = down onto the taught seat (or --slide); run5 = Dongyoon's slide-in "
+                         "(stage 25 mm out on the open sides, lower to 40 mm above the bedding, slide, lower; asks the "
+                         "operator before each step and before release; run5_demo.place_paver)")
+    ap.add_argument("--open-sides", default="",
+                    help="run5 placer: open sides per slot, e.g. '158:1,0;146:1,-1' (+1/-1 along the slot's x/y axis); "
+                         "158, 157 and 147 are known from run5_demo.SLOTS")
     ap.add_argument("--learn-place", action="store_true",
                     help="with --place-list and --real: wrist photo + depth above every taught slot before the set-down "
                          "and after the release, saved with the slot (learn_place.py fit teaches the camera from them)")
@@ -613,6 +620,30 @@ def main(argv=None) -> int:
               f"{plan[0]['carry_z']:.0f}, then the carry (joint 1 turn) to above the pick spot" if plan else "nothing to do")
         log_path = LOG_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
         hooks = {}
+        if a.placer == "run5":
+            if not a.place_list:
+                print("--placer run5 needs --place-list (taught slots)"); return 1
+            from . import run5_demo
+            sides = dict(run5_demo.SLOTS)
+            for item in (s for s in a.open_sides.split(";") if s.strip()):
+                k, v = item.split(":")
+                sides[int(k)] = tuple(int(float(c)) for c in v.split(","))
+            names = [n.strip() for n in a.place_list.split(",") if n.strip()]
+            slides = {}
+            for i, n in enumerate(names):
+                order = int(n.split("_")[-1])
+                if order not in sides:
+                    print(f"--placer run5: open sides of {n} unknown, give them with --open-sides {order}:SX,SY"); return 1
+                slides[i] = (*run5_demo.stage_offset(plan[i]["place"], sides[order]), run5_demo.ABOVE_BEDDING_MM)
+            ask_op = lambda text: input(text + " [y/N] ").strip().lower() == "y"  # noqa: E731
+            done = {"i": 0}
+
+            def run5_set_down(rb, x, y, touch_z, q, conf, **_kw):
+                seat = Pose(x, y, touch_z + FIRST_TOUCH_ABOVE_PRESSED, q, conf)
+                run5_demo.place_paver(rb, seat, slides[done["i"]], box, ask_op, record=lambda *a, **k: None)
+                done["i"] += 1
+            hooks = dict(place_held=run5_set_down)
+            print("placer run5: slides " + ", ".join(f"{names[i]} {tuple(round(v) for v in s)}" for i, s in slides.items()))
         if a.learn_place:
             if not a.place_list:
                 print("--learn-place needs --place-list (the taught slots are the truth)"); return 1
