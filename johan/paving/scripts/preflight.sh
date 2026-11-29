@@ -44,5 +44,26 @@ bad = [r['name'] for r, e in zip(s.rows, s.fit['res']) if e > 25]
 print(f"  {'FIX' if bad else 'OK '}  slots far off the plan (reteach): {bad or 'none'}")
 print(f"  --   grab offset across {stack.site()['out_mm']} / along {stack.site()['along_mm']} mm")
 PY
+echo "== demo slots against the robot's workspace box"
+$HOME/paving/.venv/bin/python -s - <<'PY' 2>&1 | grep -v Warn
+import re, subprocess, sys; sys.path.insert(0, "src")
+try:
+    from paving import place_teach, run
+    from paving.config import POSITIONS
+    from paving.robot import connect
+    r = connect(); box = run.workspace_box(r); r.close()
+    print(f"  --   box x {box['x'][0]:g}..{box['x'][1]:g}, y {box['y'][0]:g}..{box['y'][1]:g}, z {box['z'][0]:g}..{box['z'][1]:g}")
+    row = subprocess.run(["bash", "-c", 'set -- demo; eval "$(sed -n "/^case/,/^esac/p" $HOME/paving/row.sh)"; echo "$L"'],
+                         capture_output=True, text=True).stdout.strip()
+    seats = place_teach.Seats(POSITIONS)
+    out = []
+    for n in [s for s in row.split(",") if s]:
+        p = seats.pose(n)
+        if not (box["x"][0] <= p.x <= box["x"][1] and box["y"][0] <= p.y <= box["y"][1] and box["z"][0] <= p.z <= box["z"][1]):
+            out.append(f"{n[5:]} ({p.x:.0f}, {p.y:.0f}, {p.z:.0f})")
+    print(f"  {'FIX' if out else 'OK '}  demo slots outside the box (they are left out of the run): {', '.join(out) or 'none'}")
+except Exception as e:
+    print(f"  FIX  could not check the box: {e}")
+PY
 echo "== models"
 $HOME/paving-ml/bin/python -s -c "import torch; print('  OK   torch', torch.__version__, 'cuda', torch.cuda.is_available())" 2>&1 | grep -v Warn
