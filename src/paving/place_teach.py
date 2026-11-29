@@ -160,6 +160,11 @@ def teach_by_hand(robot, name: str, seats: Seats, why: str, ask=None, out=print)
     shift = (got.x - planned.x, got.y - planned.y, got.z - planned.z)
     out(f"  seat read in manual: ({got.x:.1f}, {got.y:.1f}, {got.z:.1f}), "
         f"{shift[0]:+.1f} / {shift[1]:+.1f} / {shift[2]:+.1f} mm from the {'taught' if seats.taught(name) else 'predicted'} seat")
+    while abs(shift[2]) > 25:     # 29 Nov 10:11: read 60 mm above the seat (stone not down yet) and released there
+        ask(f"  The tool is {shift[2]:+.0f} mm from the seat height: the stone is not seated. Guide it all the way down, "
+            "STILL IN MANUAL press any key ")
+        got = robot.pose()
+        shift = (got.x - planned.x, got.y - planned.y, got.z - planned.z)
     backup = seats.save(name, got, joints, "seated pose taught by hand after a failed set-down (final pose only, read in manual)")
     out(f"  saved as {name}" + (f" (old one kept as {backup})" if backup else ""))
     ask("  Now Auto + motors on (no Play), then press any key ")
