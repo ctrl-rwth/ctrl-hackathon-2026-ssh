@@ -25,7 +25,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .config import DATA, REPO
+from .config import DATA, REPO, WRIST_SAVED_NAMES
 from .robot import connect
 
 CAPTURES = DATA / "captures"
@@ -84,11 +84,13 @@ def grab_o3r(out: Path, ip: str, wrist_only: bool = False) -> list:
     files = []
     o3r = O3R(ip)
     for name, p in sorted(o3r.get().get("ports", {}).items()):
-        if wrist_only and name not in ("port0", "port2"):
+        if wrist_only and name not in WRIST_SAVED_NAMES:
             continue
         info = p.get("info", {})
         kind, part = info.get("features", {}).get("type"), info.get("partNumber", "?")
-        stem = f"{name}_{part}"
+        # the wrist head is saved as port0/port2 whatever socket it sits in; another head on those sockets is renamed
+        saved = WRIST_SAVED_NAMES.get(name) or (f"other_{name}" if name in WRIST_SAVED_NAMES.values() else name)
+        stem = f"{saved}_{part}"
         if kind == "3D":
             f = grab(o3r, name, [buffer_id.RADIAL_DISTANCE_IMAGE, buffer_id.XYZ])
             if f is None:

@@ -12,6 +12,11 @@ DEFAULT_ENV_FILE = REPO / "scripts" / ".env"
 if not DEFAULT_ENV_FILE.is_file() and (REPO / ".env").is_file():
     DEFAULT_ENV_FILE = REPO / ".env"
 ENV_FILE = Path(os.environ.get("ROBOT_ENV_FILE", DEFAULT_ENV_FILE))
+# Camera-box sockets of the wrist O3R222 head. Since 29 Nov it is always plugged into socket 4 (2D) / 3 (3D).
+# Saved captures still name its files port0_/port2_ so older recordings and readers keep working.
+WRIST_PORT_2D = os.environ.get("PAVING_WRIST_PORT_2D", "port4")
+WRIST_PORT_3D = os.environ.get("PAVING_WRIST_PORT_3D", "port3")
+WRIST_SAVED_NAMES = {WRIST_PORT_2D: "port0", WRIST_PORT_3D: "port2"}
 
 
 def load_env(path: Path = ENV_FILE) -> dict:

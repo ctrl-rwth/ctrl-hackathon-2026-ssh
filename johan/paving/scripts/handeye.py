@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 DATA = ROOT / "data" / "handeye"
 BOARDS = json.loads((ROOT / "calibration" / "charuco_boards.json").read_text())
 CAM_IP = "192.168.0.69"
-PORT_2D = os.environ.get("PAVING_CAM_PORT_2D", "port0")  # wrist head moved to socket 4 on 29 Nov: set port4
+PORT_2D = os.environ.get("PAVING_CAM_PORT_2D", "port4")  # wrist head on camera-box socket 4 since 29 Nov
 
 
 # ---------------------------------------------------------------- maths

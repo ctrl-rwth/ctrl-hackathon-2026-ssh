@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import DATA, POSITIONS, REPO, RUNS
+from .config import DATA, POSITIONS, REPO, RUNS, WRIST_PORT_2D, WRIST_PORT_3D
 from .robot import Pose
 
 L, W, H = 195.0, 95.0, 78.0
@@ -56,7 +56,7 @@ SITE = {
     "scan_pose": "grab_start",  # taught pose high above the stack for the far scan
     "close_tool_z_above_top": 554.0,   # tool z for the close look = layer top + this (camera about 0.5 m above)
     "camera_room_mm": 30.0,    # the surface under the camera housing must be this much lower than the stone top
-    "camera_ip": "192.168.0.69", "port_2d": "port0", "port_3d": "port2",
+    "camera_ip": "192.168.0.69", "port_2d": WRIST_PORT_2D, "port_3d": WRIST_PORT_3D,
 }
 
 
