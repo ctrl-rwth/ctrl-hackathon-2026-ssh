@@ -210,3 +210,41 @@ def make_placer(robot_box: dict, names: list, plan_places: list, seats: Seats, s
             events.append(teach_by_hand(robot, name, seats, str(e), out=out))
 
     return place_held
+
+
+# ---------------------------------------------------------------- command line: teach one slot by hand
+def main(argv=None) -> int:
+    """python -m paving.place_teach teach plan_137   (stone seated by hand, controller still in MANUAL)
+    python -m paving.place_teach show plan_137,plan_160   (taught or predicted seat, no robot move)"""
+    import argparse
+    from .config import POSITIONS
+    ap = argparse.ArgumentParser(prog="place_teach", description=main.__doc__)
+    ap.add_argument("action", choices=["teach", "show"])
+    ap.add_argument("slots", help="plan_NNN[,plan_NNN...]")
+    ap.add_argument("--positions", type=Path, default=POSITIONS)
+    a = ap.parse_args(argv)
+    seats = Seats(a.positions)
+    names = [n.strip() for n in a.slots.split(",") if n.strip()]
+    if a.action == "show":
+        for n in names:
+            p = seats.pose(n)
+            print(f"{n}: ({p.x:.1f}, {p.y:.1f}, {p.z:.1f}) {'taught' if seats.taught(n) else 'predicted'}")
+        return 0
+    from .robot import connect
+    robot = connect()
+    try:
+        name = names[0]
+        before = seats.pose(name) if (seats.taught(name) or seats.fit is not None) else None
+        got = robot.pose()
+        backup = seats.save(name, got, robot.joints(), "seated pose taught by hand (final pose only, read in manual)")
+        print(f"{name} saved: ({got.x:.1f}, {got.y:.1f}, {got.z:.1f})" + (f", old one kept as {backup}" if backup else ""))
+        if before is not None:
+            print(f"  {got.x - before.x:+.1f} / {got.y - before.y:+.1f} / {got.z - before.z:+.1f} mm from the "
+                  f"{'old taught' if backup else 'predicted'} seat")
+    finally:
+        robot.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
