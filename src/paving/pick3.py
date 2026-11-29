@@ -25,7 +25,7 @@ from . import pile_model, stack
 from .robot import Pose
 
 SAFE_Z = 300.0   # tool z before any joint move toward the pile
-MAX_REACH_MM = 1100.0   # stone centre from the base: grabs at 974-1013 mm worked on 29 Nov; 1072 mm hit a stack
+MAX_REACH_MM = 1300.0   # stone centre from the base: clean grabs down to tool x -1275 on 29 Nov; the 1072 mm hit was the wrist on a stack behind it, not reach
 WRIST_CELL_MM = 20.0                              # wrist-side check: patch size
 WRIST_ZONE_CELLS = (120 / 20) * (240 / 20)        # the zone is 120 mm deep (110-230 behind the tool) x 240 mm wide
 WRIST_HIGH_CELLS = 4                              # this many higher patches (16 cm2) = something solid stands there
