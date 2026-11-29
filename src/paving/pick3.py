@@ -67,6 +67,8 @@ def sweep_blocked(close, st, s: dict, rise_mm: float = 25.0):
     """Something higher than the stone where the gripper sweeps down: past both short ends (the cup bracket reaches
     beyond them), beside both long sides, and under the camera. 29 Nov: a stone one layer up, end to end with the chosen
     one, stopped the arm 80 mm above the grab. Returns the reason, or None when the sweep is clear."""
+    if getattr(close, "B", None) is None or not hasattr(st, "top_z"):
+        return None                                   # no depth to judge (tests, replays without a scan)
     B = np.asarray(close.B, float)
     local = np.array(stack.rz(-st.yaw, (B[:, 0] - st.x, B[:, 1] - st.y))).T if B.ndim == 2 else None
     if local is None or len(B) < 50:
