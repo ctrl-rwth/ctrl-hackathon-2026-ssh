@@ -15,8 +15,9 @@ from .config import REPO
 
 class MacDetector:
     """Only the two image-analysis operations cross the VM boundary."""
-    def __init__(self, directory, python):
+    def __init__(self, directory, python, kind='paired'):
         self.directory = directory
+        self.kind = kind
         self.command = ['mac', 'env', 'HF_HUB_OFFLINE=1', f'PYTHONPATH={REPO / "src"}']
         if os.environ.get('PAVING_MAC_HF_CACHE'):
             self.command.append('HF_HUB_CACHE=' + os.environ['PAVING_MAC_HF_CACHE'])
@@ -34,7 +35,7 @@ class MacDetector:
             (folder/'input.json').write_text(json.dumps(args, allow_nan=False))
             with (self.directory/'pile-inference.log').open('a') as log:
                 try:
-                    result = subprocess.run([*self.command, operation, str(folder)], cwd=REPO,
+                    result = subprocess.run([*self.command, operation, str(folder), self.kind], cwd=REPO,
                                             stdout=log, stderr=log, timeout=180)
                 except subprocess.TimeoutExpired as exc:
                     raise RuntimeError(f'Mac pile analysis timed out during {operation}') from exc
@@ -49,13 +50,20 @@ class MacDetector:
         return self.request('close', {'far': far, 'close': close}, {'candidates': candidates})
 
 
-def open_detector(directory):
+def local_detector(kind='paired'):
+    if kind == 'depth-first':
+        from .pile_depth_first import DepthFirstDetector
+        return DepthFirstDetector()
+    return pile_model.Detector()
+
+
+def open_detector(directory, kind='paired'):
     python = os.environ.get('PAVING_MAC_PYTHON')
-    return MacDetector(directory, python) if python else pile_model.Detector()
+    return MacDetector(directory, python, kind) if python else local_detector(kind)
 
 
-def worker(operation, folder):
-    detector = pile_model.Detector()
+def worker(operation, folder, kind='paired'):
+    detector = local_detector(kind)
     args = json.loads((folder/'input.json').read_text())
     def scan(name):
         with np.load(folder / f'{name}.npz', allow_pickle=False) as data:
@@ -72,4 +80,4 @@ def worker(operation, folder):
 
 
 if __name__ == '__main__':
-    worker(sys.argv[1], Path(sys.argv[2]))
+    worker(sys.argv[1], Path(sys.argv[2]), *(sys.argv[3:4]))

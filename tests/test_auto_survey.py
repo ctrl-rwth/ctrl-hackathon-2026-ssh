@@ -58,7 +58,7 @@ def test_auto_cli_confirms_slot_before_pile_and_aims_own_close(tmp_path, monkeyp
             assert far is pile and near is close and candidates == [candidate]
             return [dict(id=6, reason='ambiguous depth')]
 
-    monkeypatch.setattr(pile_runtime, 'open_detector', lambda folder: Detector())
+    monkeypatch.setattr(pile_runtime, 'open_detector', lambda folder, kind='paired': Detector())
     monkeypatch.setattr(run2.plan, 'load_plan', lambda path: layout)
     monkeypatch.setattr(run2, 'connect', lambda sim: SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(run2.run, 'workspace_box', lambda robot: {k: [-1500, 1500] for k in 'xyz'})

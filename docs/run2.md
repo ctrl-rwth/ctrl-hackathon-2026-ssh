@@ -64,7 +64,7 @@ Follow the [five-phase testing plan](testing.md) for the timeboxes, measurements
 
 **Before giving the arm back:** run `python3 nick/robot_slot.py status data/runs/arm-slot-01`, note the video filename, and confirm the files open. The session folder contains the stage record, preview/cycle reports, raw scans and overlays for the runs that were executed. To resume an interrupted recorder, repeat `start` on the same folder. Transfer the evidence folder and video from the robot laptop to the shared checkout before leaving.
 
-**Review after the slot.** Automatic Run2 uses the marker-anchored bed survey and paired wrist pickup model. The geometry-only and standalone learned readers remain available for comparison. Both can be scored from the wrist evidence while someone else uses the arm. On the shared Mac, run `export HF_HUB_CACHE=/Users/vlad/.cache/huggingface/hub` in the analysis terminal to use the existing detector weights. The card’s map and comparison commands use the local cache offline.
+**Review after the slot.** Live Run2 uses the marker-anchored bed survey and, unless `--pile-model` says otherwise, the depth-first pickup (`--pile-model paired` selects the paired wrist model). The geometry-only and standalone learned readers remain available for comparison. Both can be scored from the wrist evidence while someone else uses the arm. On the shared Mac, run `export HF_HUB_CACHE=/Users/vlad/.cache/huggingface/hub` in the analysis terminal to use the existing detector weights. The card’s map and comparison commands use the local cache offline.
 
 1. Run the bed-map command on the card. Inspect each `plan_on_*.jpg` and the top view. Check the projected inner border, laid paver corners across the bed and the actual manhole. Compare a projected reference corner in base mm with the independently measured corner and the Run2 marker estimate. Record the error against the agreed tolerance and the sides supported in `bed_in_base.json`. If only one corner is visible or a wheel is labeled as the manhole, record an inconclusive map. The fitted plane supplies paver-top height. Tool release height and obstacle clearance require separate checks.
 2. Run `compare-pick` from the card using two files from **one** preview directory, the numbered `*_pile.npz` and its corresponding `*_close.npz`. Keep each matching PNG alongside it. The helper runs geometry and Vlad’s detector on identical inputs, saves separate logs under `pick-comparison-*/`, and retains available overlays and rejection reasons. Compare the candidate identity, center, angle, cup footprint and refusal reason with the marked stone. If the close image misses one reader’s candidate, mark that comparison inconclusive.
@@ -136,6 +136,16 @@ The Husky clip gives only a camera-relative map (see Plan 2):
 vlad/.venv/bin/python vlad/bed_localization/bed_from_video.py data/johan-video/husky_cam_124821.mp4 \
   --start 0 --end 60 --out data/vlad-bed-localization/husky_124821
 ```
+
+**Depth-first pickup inside Run2 / Plan2 (`--pile-model depth-first`, the default for live Run2; replays default to geometry).** The overview is analysed from depth only: "up" from the largest plane, a height map, and the highest flat area of at least one stone (a stone leaning on the pile does not count). The planner then puts the camera over that area (`close=candidate`). On the close view the model (Grounding DINO + SAM 2) picks the best complete, flat 195 × 95 stone on the top level. Of the two wrist turns it returns the one with the lower surface under the camera. The existing `pile_model.qualify` / `stack.check_grip` checks still decide whether the grip is allowed. Code: `src/paving/pile_depth_first.py`. Replay on the 28 Nov shots:
+
+```sh
+vlad/.venv/bin/python scripts/paving.py plan2 --marker-xy 0 0 --joint-mm 3 --pile-model depth-first \
+  --view pile=data/runs/phase1-bed-pile-ryE24a/wrist-captures/204748_pile_one_high \
+  --view close=data/runs/phase1-bed-pile-ryE24a/wrist-captures/204835_pile_close
+```
+
+Live, use `--view pile=<pile look pose> --view close=candidate`. On 28 Nov the replay found the area and the stone (193 × 99 mm), and `check_grip` then refused it: it saw a 4.8° tilt that depth puts at 1.8°, because `handeye.json` no longer matches the camera mount. Recalibrate before a live pick. A stand-alone version with drawings is `vlad/block_detection/depth_first_pick.py`.
 
 **Pickup by detection.** Run it offline on the saved scans first, then in the simulator, then with a fake robot. Nothing moves in any of these:
 

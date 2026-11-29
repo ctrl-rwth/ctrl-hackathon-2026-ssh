@@ -393,8 +393,10 @@ def command(argv=None, planning_only=False):
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
     parser.add_argument('--marker-xy', type=float, nargs=2, required=True, metavar=('X', 'Y'),
                         help='plan X Y in mm of the bottom-left of the A3 checkerboard or four-tag pattern')
-    parser.add_argument('--pile-model', choices=('paired', 'geometry'),
-                        help='two-view learned wrist model or legacy geometry (automatic flow uses paired; explicit views default to geometry)')
+    parser.add_argument('--pile-model', choices=('paired', 'geometry', 'depth-first'),
+                        help='depth-first (default for live runs: highest flat pile area from depth, camera over it, then '
+                             'the model picks the stone; paving.pile_depth_first), paired two-view learned wrist model, or '
+                             'legacy geometry (default for replays)')
     parser.add_argument('--slot-policy', choices=('easy', 'open'),
                         help='easy requires two adjacent observed free sides and prefers three')
     parser.add_argument('--pile-view', default='stack_view_high',
@@ -440,10 +442,10 @@ def command(argv=None, planning_only=False):
         parser.error('map survey requires automatic live preview')
     if not 0 < a.bed_coverage <= 1:
         parser.error('bed coverage must be greater than zero and at most one')
-    method = a.pile_model or ('paired' if automatic else 'geometry')
+    method = a.pile_model or ('depth-first' if live else 'geometry')
     policy = a.slot_policy or ('easy' if automatic else 'open')
-    if method == 'paired' and any(source == 'wide' for _, source in a.view):
-        parser.error('paired discovery uses wrist views only')
+    if method in ('paired', 'depth-first') and any(source == 'wide' for _, source in a.view):
+        parser.error(f'{method} discovery uses wrist views only')
     if not all(map(math.isfinite, [*a.marker_xy, a.joint_mm])) or a.joint_mm < 0 or a.max_views < 1:
         parser.error('supply finite marker coordinates, a nonnegative joint and a positive view limit')
     if execute and not live:
@@ -488,10 +490,10 @@ def command(argv=None, planning_only=False):
         if settings['ref_pose'] not in poses:
             raise ValueError(f"missing reference tool orientation {settings['ref_pose']} in {a.positions}")
         detector = None
-        if method == 'paired' and any(role in ('pile', 'close', 'overview') for role, _ in a.view):
+        if method in ('paired', 'depth-first') and any(role in ('pile', 'close', 'overview') for role, _ in a.view):
             # Fail before moving the arm if the analysis runtime is unavailable.
             from .pile_runtime import open_detector
-            detector = open_detector(directory)
+            detector = open_detector(directory) if method == 'paired' else open_detector(directory, method)
         if automatic and a.bed_survey_goal != 'map' and a.pile_view not in poses:
             raise ValueError(f'rough pile observation pose {a.pile_view!r} missing for this parking')
         box = run.LAST_REAL_BOX
@@ -510,7 +512,7 @@ def command(argv=None, planning_only=False):
                 if execute and view[0] in ('overview', 'bed') and view[1] != 'wide':
                     observations.append((view, scan, Pose(*scan.tool, scan.q, robot.pose().conf)))
                 return scan
-            return load_recording(Path(view[1]), handeye_path, wrist_only=method == 'paired' or view[0] == 'close')
+            return load_recording(Path(view[1]), handeye_path, wrist_only=method in ('paired', 'depth-first') or view[0] == 'close')
         session_identity = [str(handeye_path.resolve()), report['handeye']['sha256'],
                             planner.layout.get('stones', []), a.marker_xy, a.joint_mm]
         key = hashlib.sha256(json.dumps(session_identity, sort_keys=True).encode()).hexdigest()
