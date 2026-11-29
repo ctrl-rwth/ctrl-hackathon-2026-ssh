@@ -2,6 +2,8 @@
 
 CTRL Construction Robotics Hackathon project for Schlun Bau. The team uses an ABB GoFa on a Clearpath Husky to lay paving stones from a digital plan. [Challenge brief and deliverables](docs/challenge.md)
 
+**[Watch the demo video](https://huggingface.co/datasets/ctrl-team-ssh/paving/blob/main/demo.mp4)** of the robot laying stones on 29 Nov.
+
 ## Run the project
 
 Run these commands from the repository root. The Python simulator needs NumPy. The controller client needs Requests.

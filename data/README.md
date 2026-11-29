@@ -21,4 +21,30 @@ Files under `data/` stay on the machine that uses or records them. Git tracks th
 | `3dmodel/` and root geometry JSON files | Mount prototypes, measurements and exported fit checks |
 | `camera-live-*`, `dongyoon-preview.*`, `johan-first-frames/`, `nick-vision/`, `vlad-plan-review/` | Saved previews and test captures, some linked from team notes |
 
+## Large files on Hugging Face
+
+Large files that the submission needs are shared through the public dataset [ctrl-team-ssh/paving](https://huggingface.co/datasets/ctrl-team-ssh/paving) instead of Git.
+
+The dataset mirrors the repository's own paths. A recording at `data/johan-video/first_stone_placed_clip.mp4` here is stored at `data/johan-video/first_stone_placed_clip.mp4` in the dataset, and the CLIP weights at `weights/clip/ViT-B-32.pt` keep that path too. A download into the repository root therefore puts every file where the code expects it.
+
+To download, install the Hugging Face client and run this from the repository root. No account is needed because the dataset is public. The `--include` filters keep the dataset card from overwriting the repository README.
+
+```sh
+pip install -U huggingface_hub
+hf download ctrl-team-ssh/paving --repo-type dataset --local-dir . --include "data/*" "weights/*"
+```
+
+To upload, join the `ctrl-team-ssh` organization on Hugging Face and sign in with a token that has write access. Pass the same path twice, once as the local folder and once as the path in the dataset. Use `hf upload-large-folder` for folders of several gigabytes.
+
+```sh
+hf auth login
+hf upload ctrl-team-ssh/paving data/johan-video data/johan-video --repo-type dataset
+```
+
+After an upload, add the folder to the table below so the jury knows what the download contains.
+
+| Dataset path | Contents | Used by |
+|---|---|---|
+| `demo.mp4` | Demo video of the robot laying stones, 29 Nov | Jury and [README](../README.md) |
+
 Keep recordings, source images and calibration inputs with their original runs. Put new shared inputs under `site/` and let the shared command write to `runs/` and `sim/`. The current plan and bed calibration still need to be supplied to a plan-based run. Keep ad hoc code with its run until the team has extracted any logic it wants to keep. Controller logins live in the ignored `scripts/.env` file. [Example config](../scripts/.env.example).

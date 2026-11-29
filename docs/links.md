@@ -11,6 +11,10 @@ Start with the [current challenge brief](challenge.md) for team decisions, hardw
 - [Hugging Face dataset landing page, access request and terms](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026)
 - [Paving challenge data folder](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026/tree/main/challenges/paving-the-way) · [Paving dataset README](https://huggingface.co/datasets/ctrl-rwth/hackathon-2026/blob/main/challenges/paving-the-way/README.md). The files require approved dataset access.
 
+## Team dataset
+
+- [ctrl-team-ssh/paving on Hugging Face](https://huggingface.co/datasets/ctrl-team-ssh/paving) is the team's public dataset for large files such as recordings and model weights. It holds the [demo video](https://huggingface.co/datasets/ctrl-team-ssh/paving/blob/main/demo.mp4). [Download and upload commands](../data/README.md#large-files-on-hugging-face)
+
 ## Doosan programming and control
 
 The **Doosan M1013** was the alternative arm. Its nameplate lists 1300 mm reach, 33 kg arm mass and 10 kg maximum payload. Doosan's ROS 2 examples use `model:=m1013`. These references are available if the team returns to that setup.
