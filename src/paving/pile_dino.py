@@ -1,28 +1,33 @@
-"""Johan's stack picker (stack.py) with Grounding DINO boxes as the stone finder; no SAM, fast enough for live picks.
+"""run4 pile picker: pick3's stone choice (every stone in the close view, closest to the robot first, height from
+each stone's own top) with Grounding DINO instead of SAM for finding and landing on the stone.
 
 Per wrist scan:
-  1. top layer height from depth (pile_depth_first.regions: stone-sized flat area at the highest level)
-  2. the picture warped to a top view on that height (1 mm per pixel); Grounding DINO tiny boxes on it are stone
-     seeds (centre, long side along base x or y). About 0.5 s on the Mac GPU.
-  3. stack.examine per seed: layer from depth, fit_outline (195 x 95 edge template) gives centre and angle,
-     check_grip: flat, complete, nothing higher beside it, camera housing has room (both wrist options)
-  4. both suction cups need flat depth under them
-  5. order: pickable first, highest layer, then closest to the robot (Johan, 29 Nov: never reach across the pile)
+  1. Grounding DINO tiny boxes on the camera picture (about 0.5 s on the Mac GPU); no SAM
+  2. per box, the depth points that fall into its central part; the stone's own top face = points within 20 mm of
+     their 85th percentile height. Its height is the stone's top (no shared "top layer", so a false-high strip of
+     depth next to the stone does not move it to another layer)
+  3. landing: the top face's minimum rectangle gives the heading (any angle) and which side is long; Johan's 195 x 95
+     edge template (stack.fit_outline) on a top view AT THAT HEIGHT refines centre and angle (+-4 deg, 0.25 deg steps)
+  4. Johan's stack.check_grip at that height (outline, complete, flat, nothing higher beside it, camera room) and
+     both suction cups on flat depth
+  5. order: closest to the robot first (Johan, 29 Nov: never reach across the pile); plan2 takes the first one that
+     also passes pile_model.qualify - like pick3, not only the first stone as run3 did
 
-Tested offline on the 29 Nov live wrist frames (new hand-eye): two frames of the pile choose the same stone within
-1 mm. Used by run4 (`--pile-model johan-dino`, the live default there).
+On the 29 Nov live close-ups pick3 (SAM) chose (-1061, -153) and (-1064, -152). Used by run4
+(`--pile-model johan-dino`, the live default there).
 """
 from __future__ import annotations
 
 import math
 
+import cv2
 import numpy as np
 
-from . import pile_depth_first, pile_model, stack
+from . import pile_model, stack
 
 L, W = stack.L, stack.W
 CUP_D, CUP_SPACING = 55.0, 135.0
-MATCH_MM = 80.0                 # a close-scan stone is the candidate if its centre is this near
+CORE = 0.6                      # share of a DINO box (around its centre) whose depth counts as this stone
 
 
 class Dino:
@@ -40,29 +45,6 @@ class Dino:
     boxes = pile_model.Detector.boxes
 
 
-def top_height(scan) -> float:
-    regs, _ = pile_depth_first.regions(scan)
-    return float(regs[0]["z"]) if regs else float(np.percentile(scan.B[:, 2], 95))
-
-
-def seeds(dino, scan, top_z):
-    """Stone-sized DINO boxes on the top view at top_z, as stack candidates (x, y, angle 0, long_y)."""
-    raw = vars(scan)
-    view = pile_model.top_view(raw, top_z, *pile_model.view_bounds(raw), 1.0)
-    out = []
-    for (x0, y0, x1, y1), score in dino.boxes(view["img"], 0.2):
-        w, h = x1 - x0, y1 - y0                       # mm; axis-aligned box of a slightly turned stone
-        if not (70 <= min(w, h) <= 170 and 150 <= max(w, h) <= 270):
-            continue                                  # half stone, two stones, the whole stack
-        out.append(dict(x=view["x0"] + (x0 + x1) / 2, y=view["y0"] + (y0 + y1) / 2, angle=0.0, long_y=h >= w,
-                        score=float(score), box=[view["x0"] + x0, view["y0"] + y0, view["x0"] + x1, view["y0"] + y1]))
-    kept = []
-    for d in sorted(out, key=lambda d: -d["score"]):
-        if all(math.hypot(d["x"] - k["x"], d["y"] - k["y"]) > 60 for k in kept):
-            kept.append(d)
-    return kept, view
-
-
 def yaw_from_base_y(st) -> float:
     a = st.angle if st.long_y else st.angle + 90.0
     return (a + 90.0) % 180.0 - 90.0
@@ -78,23 +60,95 @@ def cups_ok(scan, st) -> bool:
     return True
 
 
-def stones(dino, scan, settings=None):
-    """All DINO-seeded stones in one scan, judged by Johan's checks; best pick first. Returns (stones, top_z, seeds, view)."""
-    top_z = top_height(scan)
-    s = dict(settings or stack.site())
-    pressed_below = s["pressed_z"] - s["layer_top_z"]
-    s.update(layer_top_z=top_z, pressed_z=top_z + pressed_below)
-    sd, view = seeds(dino, scan, top_z)
+def pixels(scan):
+    """Image position of every depth point (base frame -> camera -> fisheye)."""
+    pc = (scan.B - scan.tbc) @ scan.Rbc
+    uv = cv2.fisheye.projectPoints(pc.reshape(-1, 1, 3).astype(np.float64), np.zeros(3), np.zeros(3), scan.K, scan.D)[0]
+    return uv.reshape(-1, 2), pc[:, 2] > 0
+
+
+def heading(xy):
+    """(angle, long_y) in stack's convention from the top-face points' main axis, and the face's long/short sides
+    (2-98 % extent, so slivers of a neighbour at the same height do not count)."""
+    d = xy - xy.mean(0)
+    vals, vecs = np.linalg.eigh(np.cov(d.T))
+    v = vecs[:, 1]                                     # long axis
+    u = np.array([-v[1], v[0]])
+    long_mm = float(np.subtract(*np.percentile(d @ v, [98, 2])))
+    short_mm = float(np.subtract(*np.percentile(d @ u, [98, 2])))
+    # a box (long, short) turned by atan2(v) equals (short, long) turned by that - 90: second size = long side
+    a = (math.degrees(math.atan2(v[1], v[0])) - 90.0 + 90.0) % 180.0 - 90.0
+    if abs(a) <= 45:
+        return a, True, long_mm, short_mm
+    return (a - 90.0 if a > 0 else a + 90.0), False, long_mm, short_mm
+
+
+def rough(scan, box, uv, front):
+    """One DINO box -> the stone's own top (height, centre, heading) from depth, or None when no stone-like top."""
+    x0, y0, x1, y1 = box
+    cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) * CORE / 2, (y1 - y0) * CORE / 2
+    inside = front & (np.abs(uv[:, 0] - cx) <= hw) & (np.abs(uv[:, 1] - cy) <= hh)
+    if inside.sum() < 80:
+        return None
+    z = scan.B[inside, 2]
+    top = inside.copy()
+    top[inside] = z > np.percentile(z, 85) - 20.0
+    top_z = float(np.median(scan.B[top, 2]))
+    # the top face: points in the whole box at that height (the box keeps same-height neighbours out)
+    in_box = front & (uv[:, 0] >= x0) & (uv[:, 0] <= x1) & (uv[:, 1] >= y0) & (uv[:, 1] <= y1)
+    near = in_box & (np.abs(scan.B[:, 2] - top_z) < 15.0)
+    if near.sum() < 80:
+        return None
+    angle, long_y, long_mm, short_mm = heading(scan.B[near, :2])
+    if not (40 <= short_mm <= 150 and 90 <= long_mm <= 280):
+        return None                                    # not one stone's top (half seen, two stones, the floor)
+    c = scan.B[near, :2].mean(0)
+    return dict(x=float(c[0]), y=float(c[1]), top_z=top_z, angle=angle, long_y=long_y)
+
+
+def land(scan, r, s):
+    """Landing on one stone at its own height: Johan's 195 x 95 edge fit refines centre and angle, then his grip
+    checks (no 180 deg wrist flip: pile_model.qualify in plan2 tests the taught side only, as pick3 does)."""
+    f = stack.fit_outline(scan, (r["x"], r["y"]), r["top_z"], r["long_y"], search=40,
+                          angles=np.arange(r["angle"] - 4, r["angle"] + 4.01, 0.25))
+    st = stack.Stone(f["x"], f["y"], f["angle"], r["long_y"], r["top_z"], 0, r["top_z"], f["score"])
+    st = stack.check_grip(scan, st, {**s, "layer_top_z": r["top_z"]})     # its own height is its layer
+    if st.ok and not cups_ok(scan, st):
+        st.ok, st.reason = False, "missing or uneven depth at a suction cup"
+    st.checks["dino_score"] = r["score"]
+    return st
+
+
+def found(dino, scan):
+    """Stones DINO finds in one scan with their own top from depth, one per stone, closest to the robot first."""
+    uv, front = pixels(scan)
+    h, w = scan.img.shape[:2]
     out = []
-    for d in sd:
-        st = stack.examine(scan, d, s, allow_flip=True)
-        st.checks["dino_score"] = round(d["score"], 2)
-        if st.ok and not cups_ok(scan, st):
-            st.ok, st.reason = False, "missing or uneven depth at a suction cup"
-        if all(math.hypot(st.x - o.x, st.y - o.y) > 60 for o in out):     # two boxes fitted onto one stone
-            out.append(st)
-    out.sort(key=lambda st: (not st.ok, -st.layer, math.hypot(st.x, st.y)))
-    return out, top_z, sd, view
+    for box, score in dino.boxes(scan.img, 0.2):
+        if (box[2] - box[0]) * (box[3] - box[1]) > 0.08 * w * h:
+            continue                                   # whole stack or several stones
+        r = rough(scan, box, uv, front)
+        if r is None:
+            continue
+        r["score"] = round(score, 2)
+        if all(math.hypot(r["x"] - o["x"], r["y"] - o["y"]) > 60 for o in out):     # two boxes on one stone
+            out.append(r)
+    out.sort(key=lambda r: math.hypot(r["x"], r["y"]))
+    return out
+
+
+def stones(dino, scan, settings=None, first_ok=False):
+    """Landed and checked stones, closest to the robot first; with first_ok, stop at the first that passes (pick3)."""
+    s = dict(settings or stack.site())
+    out = []
+    for r in found(dino, scan):
+        st = land(scan, r, s)
+        if any(math.hypot(st.x - o.x, st.y - o.y) < 60 for o in out):
+            continue
+        out.append(st)
+        if first_ok and st.ok:
+            break
+    return out
 
 
 def pose_row(st) -> dict:
@@ -103,7 +157,7 @@ def pose_row(st) -> dict:
                for v in (stack.rz(yaw, (k[0] * W / 2, k[1] * L / 2)) for k in ((-1, -1), (1, -1), (1, 1), (-1, 1)))]
     return dict(centre_xy_mm=[float(st.x), float(st.y)], top_z_mm=float(st.top_z), yaw_from_base_y_deg=float(yaw),
                 size_mm=[L, W], outline_iou=float(st.score), depth_points=int(st.checks.get("depth_points", 0)),
-                depth_spread_mm=st.checks.get("spread_mm"), outline_source="DINO box + stack.fit_outline",
+                depth_spread_mm=st.checks.get("spread_mm"), outline_source="DINO box + own-height stack.fit_outline",
                 dino_score=st.checks.get("dino_score"), checks=st.checks, poly_mm=corners)
 
 
@@ -114,22 +168,22 @@ class JohanDinoDetector:
         self.model = Dino(device)
 
     def propose(self, scan, plane_z):
-        found, top_z, _, _ = stones(self.model, scan)
-        return [dict(id=i, x=st.x, y=st.y, angle=st.angle, long_y=st.long_y, search_z=float(st.top_z) if np.isfinite(st.top_z) else top_z,
-                     plane_z=plane_z, score=float(st.score), block=dict(method="johan-dino", ok=st.ok, reason=st.reason))
-                for i, st in enumerate(found) if np.isfinite(st.top_z)]
+        """Overview: where to look closer - every stone DINO finds, with its own top, closest to the robot first.
+        No grip checks here (the close-up decides), so the overview costs one DINO pass."""
+        return [dict(id=i, x=r["x"], y=r["y"], angle=r["angle"], long_y=r["long_y"], search_z=r["top_z"], plane_z=plane_z,
+                     score=r["score"], block=dict(method="johan-dino"))
+                for i, r in enumerate(found(self.model, scan))]
 
     def match(self, far, close, candidates):
-        found, _, _, _ = stones(self.model, close)
+        """Close-up: like pick3, every stone in view closest to the robot first; plan2 takes the first that passes
+        pile_model.qualify. Stones refused by the checks here come back with their reason only."""
+        landed = stones(self.model, close, first_ok=True)
+        if not landed:
+            return [{"id": candidates[0]["id"] if candidates else 0, "reason": "no stone found in the close view"}]
         rows = []
-        for c in candidates:
-            near = [st for st in found if math.hypot(st.x - c["x"], st.y - c["y"]) <= MATCH_MM]
-            if not near:
-                rows.append({"id": c["id"], "reason": "no DINO stone near this candidate in the close view"})
-                continue
-            st = min(near, key=lambda st: (not st.ok, math.hypot(st.x - c["x"], st.y - c["y"])))
-            if not st.ok:                             # Johan's checks refused it; qualify must not see it again
-                rows.append({"id": c["id"], "reason": st.reason or "refused by stack checks"})
-                continue
-            rows.append({"id": c["id"], "pose": pose_row(st)})
+        for i, st in enumerate(landed):
+            near = min(candidates, key=lambda c: math.hypot(st.x - c["x"], st.y - c["y"]), default=None)
+            idx = near["id"] if near is not None and math.hypot(st.x - near["x"], st.y - near["y"]) < 80 else 1000 + i
+            rows.append({"id": idx, "pose": pose_row(st)} if st.ok else
+                        {"id": idx, "reason": f"({st.x:.0f}, {st.y:.0f}) top {st.top_z:.0f}: {st.reason}"})
         return rows
