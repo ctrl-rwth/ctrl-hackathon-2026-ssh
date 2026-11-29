@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import math
+
+import numpy as np
 from pathlib import Path
 
 from . import pile_model, stack
@@ -56,8 +58,40 @@ def stone_poses(det, close) -> list:
         yaw = (math.degrees(math.atan2(-lb[0], lb[1])) + 90) % 180 - 90
         poses.append(dict(centre_xy_mm=[float(cb[0]), float(cb[1])], top_z_mm=float(cb[2]), yaw_from_base_y_deg=float(yaw),
                           size_mm=[float(s["length"]), float(s["width"])], outline_iou=float(s["fill"])))
-    poses.sort(key=lambda p: math.hypot(*p["centre_xy_mm"]))
+    # top layer first (a stone with a higher one beside it cannot be reached by the wrist), then closest to the robot
+    poses.sort(key=lambda p: (-round(p["top_z_mm"] / stack.H), math.hypot(*p["centre_xy_mm"])))
     return poses
+
+
+def sweep_blocked(close, st, s: dict, rise_mm: float = 25.0):
+    """Something higher than the stone where the gripper sweeps down: past both short ends (the cup bracket reaches
+    beyond them), beside both long sides, and under the camera. 29 Nov: a stone one layer up, end to end with the chosen
+    one, stopped the arm 80 mm above the grab. Returns the reason, or None when the sweep is clear."""
+    B = np.asarray(close.B, float)
+    local = np.array(stack.rz(-st.yaw, (B[:, 0] - st.x, B[:, 1] - st.y))).T if B.ndim == 2 else None
+    if local is None or len(B) < 50:
+        return None
+    a, l, z = local[:, 0], local[:, 1], B[:, 2]
+    top = st.top_z
+    end = (np.abs(l) >= stack.L / 2 + 3) & (np.abs(l) <= stack.L / 2 + 70) & (np.abs(a) <= 60)
+    side = (np.abs(a) >= stack.W / 2 + 3) & (np.abs(a) <= stack.W / 2 + 60) & (np.abs(l) <= 110)
+    zones = {"short end +": end & (l > 0), "short end -": end & (l < 0),      # each side on its own: a low
+             "long side +": side & (a > 0), "long side -": side & (a < 0)}     # side must not hide a high one
+    cam_in_tool = getattr(close, "cam_in_tool", None)
+    if cam_in_tool is not None:
+        tool = stack.tool_xy((st.x, st.y), st.yaw, s)
+        cam = stack.camera_xy(tool, st.yaw, cam_in_tool)
+        zones["camera"] = np.hypot(B[:, 0] - cam[0], B[:, 1] - cam[1]) <= 60
+        # the robot's wrist body sits behind the flange, on the side opposite the camera, and reaches about 50 mm
+        # below the flange: 29 Nov it hit a stone one layer up 140-170 mm out on that side, 80 mm above the grab
+        u = (cam - tool) / max(np.linalg.norm(cam - tool), 1e-6)
+        rel = B[:, :2] - tool
+        back, sideways = -(rel @ u), np.abs(rel @ np.array([-u[1], u[0]]))
+        zones["wrist side"] = (back >= 110) & (back <= 230) & (sideways <= 120)
+    for name, m in zones.items():
+        if m.sum() >= 30 and np.percentile(z[m], 80) > top + rise_mm:
+            return f"something {np.percentile(z[m], 80) - top:.0f} mm higher at the {name}: the gripper would hit it"
+    return None
 
 
 def choose(det, close, s: dict, out=print, skip=()):
@@ -78,6 +112,10 @@ def choose(det, close, s: dict, out=print, skip=()):
         off = pose["top_z_mm"] - (s["layer_top_z"] + st.layer * s["layer_pitch"])
         if st.ok and abs(off) > 20:      # lying between two layers: the layer-based press height would miss it
             st.ok, st.reason = False, f"top is {off:+.0f} mm off its layer (loose or tilted stone)"
+        if st.ok:
+            blocked = sweep_blocked(close, st, s)
+            if blocked:
+                st.ok, st.reason = False, blocked
         out(f"  stone ({x:.0f}, {y:.0f}) top {pose['top_z_mm']:.0f}, {math.hypot(x, y):.0f} mm from the base: "
             + ("OK" if st.ok else st.reason))
         if st.ok:
