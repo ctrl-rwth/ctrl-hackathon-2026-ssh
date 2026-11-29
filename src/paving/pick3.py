@@ -22,6 +22,8 @@ from pathlib import Path
 from . import pile_model, stack
 from .robot import Pose
 
+SAFE_Z = 300.0   # tool z before any joint move toward the pile
+
 
 def detector(kind: str = "depth-first"):
     """depth-first = run3's picker (DINO boxes + SAM 2 outlines); dino = run4's (DINO boxes + stack outline fit)."""
@@ -103,6 +105,10 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
         he = json.loads(stack.first_file(stack.HANDEYE_CANDIDATES).read_text())
         grab = lambda nm: stack.grab_scan(robot, s, he, nm, save_dir)  # noqa: E731
     det = det or detector()
+    here = robot.pose()
+    if here.z < SAFE_Z:      # a joint move from low over laid stones can dip and hit them (29 Nov 03:30 stop)
+        out(f"straight up to z {SAFE_Z:.0f} first")
+        robot.move(Pose(here.x, here.y, SAFE_Z, here.q, here.conf), speed=60, linear=True)
     out(f"scan pose '{scan_pose}' (joint move)")
     robot.move_joints(store[scan_pose]["joints"], speed=60)
     far = grab("far")
