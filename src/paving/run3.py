@@ -234,6 +234,33 @@ def choose_inspection_reference(planner, observations, source):
     return None
 
 
+def capture_inspection_reference(robot, planner, handeye, directory, report, save, height, try_next_slot):
+    index = len(report['views'])
+    for check in range(len(planner.slots)):
+        try:
+            target = close_inspection_pose(planner, handeye, height)
+            reviewed_move(robot, target, planner.box, 'close empty-slot depth observation')
+            name = f'{index:02d}_before_place' + (f'_{check}' if check else '')
+            before = stable_capture(robot, planner.settings, handeye, name, directory)
+            return planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
+        except ValueError as exc:
+            report['slot_recheck_failed'] = time.time()
+            if not try_next_slot:
+                raise
+            order = planner.target['stone']
+            print(f'Skipping slot {order}: {exc}')
+            report.setdefault('slot_rejections', []).append({'order': order, 'reason': str(exc)})
+            planner.slots = [(stone, z) for stone, z in planner.slots if stone['laying_order'] != order]
+            planner.target = planner.build_target()
+            if planner.target is None:
+                raise ValueError('no remaining easy slot with a verified entry path') from exc
+            t = planner.target
+            report.pop('slot_recheck_failed')
+            report['target'] = {**t, 'pick': asdict(t['pick']), 'place': asdict(t['place'])}
+            save()
+    raise ValueError('no eligible slot for close inspection')
+
+
 def require_recovery_pose(actual, target, purpose, *, position_mm=2., rotation_deg=1.):
     distance = math.dist((actual.x, actual.y, actual.z), (target.x, target.y, target.z))
     rotation = abs(float(np.dot(actual.q, target.q))) / (np.linalg.norm(actual.q) * np.linalg.norm(target.q))
@@ -288,9 +315,12 @@ def require_held_camera_view(planner, reference, handeye, wide):
         fixed = config['T_base_cam']
         camera = 1000 * np.asarray(fixed['t_m'])
         camera_axes = np.asarray(fixed['R'])
-        offsets = (target['carry_z'] - seat.z, target['guarded_descent_mm'])
-        if all(held_paver.outline_in_view(top + [0., 0., dz], axes, size, camera, camera_axes, config['lens_fisheye'])
-               for dz in offsets):
+        carry = target['carry_z'] - seat.z
+        slide = target.get('slide')
+        approach = (*slide[:2], carry) if slide else (0., 0., target['guarded_descent_mm'])
+        offsets = ((0., 0., carry), approach)
+        if all(held_paver.outline_in_view(top + offset, axes, size, camera, camera_axes, config['lens_fisheye'])
+               for offset in offsets):
             return
     raise ValueError('planned held-paver outline is outside the camera view at carry or approach height; '
                      'use a calibrated fixed depth view of both heights with --wide-calibration')
@@ -528,9 +558,9 @@ def overlay(scan, planner, directory, index):
             cv2.circle(image, pixel, 6, color, 2)
             cv2.putText(image, label, pixel, cv2.FONT_HERSHEY_SIMPLEX, .6, color, 2)
     if planner.frame:
-        for stone, ground in planner.slots:
+        for stone, ground, color in planner.overlay_slots():
             center = planner.frame.to_base([stone['x_mm'], stone['y_mm'], ground])
-            mark(center, str(stone['laying_order']), (0, 200, 255))
+            mark(center, str(stone['laying_order']), color)
     for c in planner.candidates:
         mark([c['x'], c['y'], c['search_z']], 'pile', (255, 200, 0))
     path = directory / f'{index:02d}_overlay.jpg'
@@ -632,8 +662,9 @@ def discover(planner, views, acquire, directory, limit, report, save, stationary
     save()
 
 
-def command(argv=None, planning_only=False):
-    parser = argparse.ArgumentParser(prog='run3', description=__doc__)
+def command(argv=None, planning_only=False, *, program='run3', description=__doc__, planner_type=plan2.Planner,
+            slot_policies=('easy', 'open'), placement_runner=None, try_next_slot=False):
+    parser = argparse.ArgumentParser(prog=program, description=description)
     parser.add_argument('--view', type=view_spec, action='append',
                         help='repeat ROLE=scan.npz for replay; live sources: current, wide, a taught look pose, or close=candidate')
     parser.add_argument('--marker-xy', type=float, nargs=2, required=True, metavar=('X', 'Y'),
@@ -642,7 +673,7 @@ def command(argv=None, planning_only=False):
                         help='depth-first (default for live runs: highest flat pile area from depth, camera over it, then '
                              'the model picks the stone; paving.pile_depth_first), paired two-view learned wrist model, or '
                              'legacy geometry (default for replays)')
-    parser.add_argument('--slot-policy', choices=('easy', 'open'),
+    parser.add_argument('--slot-policy', choices=slot_policies,
                         help='easy requires two adjacent observed free sides and prefers three')
     parser.add_argument('--pile-view', default='stack_view_high',
                         help='rough taught pile overview for automatic live discovery at this parking')
@@ -658,7 +689,8 @@ def command(argv=None, planning_only=False):
     parser.add_argument('--bed-coverage', type=float, default=.90,
                         help='fraction of 10 mm cells to measure for the map goal (default .90)')
     parser.add_argument('--max-views', type=int, help='total exposure limit (session: 22, map: 20, other: 8)')
-    parser.add_argument('--output', type=Path, default=RUNS / 'plan2', help='parent for a new unique run directory')
+    parser.add_argument('--output', type=Path, default=RUNS / ('plan2' if program == 'run3' else program),
+                        help='parent for a new unique run directory')
     if not planning_only:
         parser.add_argument('--live', action='store_true', help='capture live views; generated bed survey moves run automatically')
         parser.add_argument('--execute', action='store_true',
@@ -690,7 +722,7 @@ def command(argv=None, planning_only=False):
     if not 0 < a.bed_coverage <= 1:
         parser.error('bed coverage must be greater than zero and at most one')
     method = a.pile_model or ('depth-first' if live else 'geometry')
-    policy = a.slot_policy or ('easy' if automatic else 'open')
+    policy = a.slot_policy or ('easy' if automatic or 'open' not in slot_policies else 'open')
     if method in ('paired', 'depth-first') and any(source == 'wide' for _, source in a.view):
         parser.error(f'{method} discovery uses wrist views only')
     if not all(map(math.isfinite, [*a.marker_xy, a.joint_mm])) or a.joint_mm < 0 or a.max_views < 1:
@@ -753,8 +785,8 @@ def command(argv=None, planning_only=False):
             box = run.workspace_box(robot)
             if not box:
                 raise ValueError('live workspace unavailable')
-        planner = plan2.Planner(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
-                                settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy)
+        planner = planner_type(plan.load_plan(a.plan), a.marker_xy, run.load_pose(poses, settings['ref_pose']),
+                               settings, a.joint_mm, box, detector=detector, stationary_bed=automatic, slot_policy=policy)
         observations = []
 
         def acquire(view, index):
@@ -766,6 +798,8 @@ def command(argv=None, planning_only=False):
             return load_recording(Path(view[1]), handeye_path, wrist_only=method in ('paired', 'depth-first') or view[0] == 'close')
         session_identity = [str(handeye_path.resolve()), report['handeye']['sha256'],
                             planner.layout.get('stones', []), a.marker_xy, a.joint_mm]
+        if program != 'run3':
+            session_identity.insert(0, program)
         key = hashlib.sha256(json.dumps(session_identity, sort_keys=True).encode()).hexdigest()
         report.update(started_at=time.time(), bed_session_key=key)
         survey = BedSurvey(he, a.bed_survey_goal, a.bed_coverage, session_key=key) if automatic else None
@@ -784,14 +818,8 @@ def command(argv=None, planning_only=False):
             source = a.inspection_view
             index = len(report['views'])
             if source == 'auto':
-                target = close_inspection_pose(planner, he, a.inspection_height_mm)
-                reviewed_move(robot, target, planner.box, 'close empty-slot depth observation')
-                before = stable_capture(robot, settings, he, f'{index:02d}_before_place', directory)
-                try:
-                    selected = planner.placement_reference(before), Pose(*before.tool, before.q, robot.pose().conf)
-                except ValueError:
-                    report['slot_recheck_failed'] = time.time()
-                    raise
+                selected = capture_inspection_reference(robot, planner, he, directory, report, save,
+                                                        a.inspection_height_mm, try_next_slot)
             else:
                 selected = choose_inspection_reference(planner, observations, source) if source != 'current' else None
                 if selected is None:
@@ -803,8 +831,8 @@ def command(argv=None, planning_only=False):
                                               'bedding_height_mm': reference.ground,
                                               'camera_standoff_mm': reference.standoff_mm()}
             save()
-            return execute_placement(robot, planner, reference, view_pose, he, tolerances, directory, report, save,
-                                     wide=a.wide_calibration)
+            return (placement_runner or execute_placement)(robot, planner, reference, view_pose, he, tolerances,
+                                                            directory, report, save, wide=a.wide_calibration)
         if a.inspection_scan:
             after = load_recording(a.inspection_scan, handeye_path, wrist_only=True)
             if a.before_inspection_scan:

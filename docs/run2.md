@@ -250,3 +250,35 @@ For the repeatability demonstration, repeat the verified cycle from the second p
 ### 5. Verify one supervised replacement
 
 After the offline inspection checks and both one-stone setups pass, use a clearly misaligned stone in an open test slot. Confirm its actual pose and the corrected target against physical measurements. Check pickup, approach and withdrawal clearance with the operator, verify the grip after lifting, and allow one replacement. Compare the before and after images and gauge readings. Pass when the corrected stone meets the agreed limits and the next slot remains reachable. Log a failed grip, uncertain result or remaining fit issue and hand the affected area back for operator review.
+
+## Run 5 open-front slide-in
+
+Run 5 uses the green and yellow herringbone plan as a placement policy. Green marks an empty rectangular slot with a laid edge and at least two adjacent, observed free sides. Yellow marks an observed slot to leave for manual fitting or a later survey. Selection prefers three free sides when the placement would preserve neighbouring entries. The team's `#144 → #143 → #145` example illustrates why slot 144 goes first when all three are reachable. Run 5 recalculates the order from the observed bed at each invocation. The original team preview is on the shared Mac at `data/paving-placement-preview/paving-placement-in-chat.png`.
+
+### Placement sequence
+
+1. Select a green candidate. Stage toward the free side opposite each laid edge, 25 mm per open axis in bed coordinates. A close depth view checks the empty seat, the full swept footprint, the laid edge and camera housing clearance. The automatic inspection view tries the next eligible slot if a candidate fails those checks.
+2. Pick one paver, confirm the grip and align it at carry height. Move sideways at carry height, at least one paver height plus 10 mm above the low entry. Recheck the held paver's position and tilt at the offset before lowering.
+3. Lower in the open space until the underside is nominally 8 mm above its bedding plane. Slide toward the laid edge or corner at 5 mm/s, keeping suction on while lowering the last 8 mm along the slide. The endpoint is the measured seat with the configured joint clearance. The tool stops at the programmed seat and uses position control.
+4. Confirm flat seating and release. Repeat the close depth view to measure the center, angle and height. A short move, uncertain held alignment or declined release stops the cycle with suction on while the stone is held. If a placement ends with an uncertain depth result, check that stone before starting another cycle.
+
+### Commands
+
+Run from the repository root using the robot laptop's camera and controller environment. Supply the measured marker coordinates and joint clearance, the current wrist calibration and a taught pile view for this parking position. The installed wrist camera can clip the held paver. When it does, use a calibrated fixed depth camera covering both carry-height positions.
+
+```sh
+python3 scripts/paving.py run5 --help
+python3 scripts/paving.py run5 --live --bed-survey-goal slot \
+  --marker-xy "$MARKER_X_MM" "$MARKER_Y_MM" --joint-mm "$JOINT_MM" \
+  --handeye data/site/handeye.json --pile-view pile_view
+```
+
+The live preview can move the empty wrist for observations. Add `--execute` during a supervised robot slot after reviewing the preview. If the wrist cannot see the held paver, also add `--wide-calibration PATH`. Run 5 picks and inspects one paver per invocation. After a verified placement, repeat the command to extend the front using fresh observations.
+
+Replay without connecting to the robot using `--view bed=BED_CAPTURE --view pile=PILE_CAPTURE --view close=CLOSE_CAPTURE` in place of `--live`. Use captures and calibration from the same parking position. For paired inspection replay add `--before-inspection-scan BEFORE --inspection-scan AFTER`. Run folders under `data/runs/run5/` contain the green and yellow overlays, target and slide direction in `report.json`, slot rejection reasons, and `motion.json` for execution.
+
+### Evidence and validation
+
+The saved overhead frames show the open side of the front and a successful straight set-down. Johan's later `plan_146` attempt caught a neighbour while holding the stone 60 mm above the seat. The earlier half-depth slide also jammed between opposing ends. These observations informed the high lateral transfer and the exclusion of tight slots. The 25 mm and 8 mm values are initial settings for a supervised trial. The shared host has the overhead frames under `data/runs/guarded-placement-offline.IWxoQv/` and the 04:06–04:12 field notes in Johan’s 29 November agent session. [Earlier jam record](../johan/paving/calibration/grasp.json)
+
+Offline tests exercise the example order, an obstacle at the diagonal corner, missing depth, a missing laid edge, a shifted held paver, short slide travel and a declined release. On two archived wrist frames, all 20 diagnostic corridors were rejected because of raised depth returns. These were trial regions on the archived frames, separate from the plan registration. Hardware validation of the slide and camera coverage is pending. [Run 5 tests](../tests/test_run5.py)

@@ -155,8 +155,7 @@ def bed_slots(layout, evidence):
     return [(s, evidence[s['laying_order']][1]) for s in candidates]
 
 
-def easy_slots(layout, evidence, candidates):
-    """Prefer three free sides, then two adjacent free sides, on the observed laying front."""
+def observed_cells(layout, evidence):
     cells = {}
     for order, (state, _) in evidence.items():
         stone = layout['by_order'][order]
@@ -165,12 +164,23 @@ def easy_slots(layout, evidence, candidates):
             for x in range(x0, x1):
                 for y in range(y0, y1):
                     cells[x, y] = state
+    return cells
+
+
+def edge_states(stone, cells):
+    """Observed cell states on the south, east, north and west sides of a plan stone."""
+    x0, y0, x1, y1 = plan.grid_bounds(stone)
+    sides = ([(x, y0-1) for x in range(x0, x1)], [(x1, y) for y in range(y0, y1)],
+             [(x, y1) for x in range(x0, x1)], [(x0-1, y) for y in range(y0, y1)])
+    return [set(cells.get(cell) for cell in side) for side in sides]
+
+
+def easy_slots(layout, evidence, candidates):
+    """Prefer three free sides, then two adjacent free sides, on the observed laying front."""
+    cells = observed_cells(layout, evidence)
     eligible = []
     for stone, z in candidates:
-        x0, y0, x1, y1 = plan.grid_bounds(stone)
-        sides = ([(x, y0-1) for x in range(x0, x1)], [(x1, y) for y in range(y0, y1)],
-                 [(x, y1) for x in range(x0, x1)], [(x0-1, y) for y in range(y0, y1)])
-        free = [all(cells.get(cell) == 'empty' for cell in side) for side in sides]
+        free = [states == {'empty'} for states in edge_states(stone, cells)]
         if any(free[i] and free[(i+1) % 4] for i in range(4)):
             eligible.append((-sum(free), stone['laying_order'], stone, z))
     return [(stone, z) for _, _, stone, z in sorted(eligible)]
@@ -457,6 +467,9 @@ class Planner:
         if self.slot_policy == 'easy':
             self.slots = easy_slots(self.layout, self.bed_evidence, self.slots)
 
+    def overlay_slots(self):
+        return ((stone, z, (0, 200, 255)) for stone, z in self.slots)
+
     def record_bed_depth(self, scan):
         """Keep observed geometry from all bed views in this stationary survey."""
         points = self.frame.local_points(scan)
@@ -631,9 +644,15 @@ class Planner:
                      carry_z=carry_z, guarded_descent_mm=guarded_descent)
             problems = check_plan([t], self.box, Recipe())
             if not problems:
-                return t
+                try:
+                    return self.placement_path(t, stone)
+                except ValueError as exc:
+                    problems = [f"slot {stone['laying_order']}: {exc}"]
             self.reasons.extend(problems)
         return None
+
+    def placement_path(self, target, stone):
+        return target
 
     def placement_slot(self):
         return next((stone, ground) for stone, ground in self.slots if stone['laying_order'] == self.target['stone'])
@@ -728,11 +747,13 @@ class Planner:
         return (np.all(np.abs(uv) <= np.asarray(measurement['size_mm']) / 2 + 4, axis=1)
                 & (local[:, 2] <= measurement['top_bed_mm'] + 8))
 
-    def camera_room(self, scan, pose, yaw, top_z, lifted=None):
+    def camera_room(self, scan, pose, yaw, top_z, lifted=None, *, camera_center_xy=None):
         # Clearance before a correction still uses every raw return as a possible obstruction.
         points = raw_depth(scan)
         points = points[np.isfinite(points).all(axis=1)]
-        xy = stack.camera_xy([pose.x, pose.y], yaw, scan.cam_in_tool)
+        xy = camera_center_xy
+        if xy is None:
+            xy = stack.camera_xy([pose.x, pose.y], yaw, scan.cam_in_tool)
         uv = (points[:, :2] - xy) @ stone_axes(yaw)
         under = np.all((uv >= -40) & (uv < 40), axis=1)
         if lifted is not None:

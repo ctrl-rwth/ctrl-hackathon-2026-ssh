@@ -291,7 +291,7 @@ def go_above(robot, target: Pose, carry_z: float, recipe: Recipe, holding: bool,
 
 
 def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dict, sleep=None,
-              *, confirm=None, prepare_placement=None, verify_descent=None) -> None:
+              *, confirm=None, prepare_placement=None, verify_descent=None, place_held=None) -> None:
     """One stone: pick, held-check, carry, set down. Raises NotHeld (after putting the gripper back down and
     switching suction off there) if the check fails. status["holding"] tells the caller whether suction is on
     with (possibly) a stone, e.g. after a RobotError."""
@@ -356,7 +356,7 @@ def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dic
     slide = t.get("slide", recipe.slide)
     if slide is not None:
         rec["slide_in"] = list(slide)
-    steps("set down and release", lambda: set_down(
+    steps("set down and release", lambda: (place_held or set_down)(
         robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf, slide=slide, **checks))
     status["holding"] = False
     steps("lift after release", lambda: robot.move(_at(pl, pl.z + recipe.retreat), speed=recipe.lift_speed, linear=True))
@@ -368,17 +368,18 @@ def _pose_dict(p: Pose) -> dict:
 
 def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, confirm=None, log_path: Path | None = None,
         meta: dict | None = None, sleep=None, out=print, pick_provider=None, box: dict | None = None,
-        *, raise_after: bool = True, prepare_placement=None, verify_descent=None) -> dict:
+        *, raise_after: bool = True, prepare_placement=None, verify_descent=None, place_held=None) -> dict:
     """Lays the stones of `plan`. confirm(text) -> bool is asked before every stone and at guarded placement checks.
     pick_provider(robot, t) -> Pose or None replaces the planned pick pose of each stone just before it is
     picked (the camera reading the stack: see stack.py); None stops the run. Its pose is checked against `box`.
     prepare_placement(seat) can inspect the held stone at clearance and return the actual set-down pose.
     verify_descent(seat) runs at the guarded approach before lowering.
+    place_held can replace the default set-down motion with another guarded path.
     With raise_after=False the final release ends at the normal retreat height.
     Returns the log (also written to log_path after every stone). log["result"]: "done", "not held",
     "stopped by operator", "robot error" or "interrupted"."""
     log = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "meta": meta or {}, "recipe": asdict(recipe),
-           "set_down": SET_DOWN_FROM,
+           "set_down": f"{place_held.__module__}.{place_held.__name__}" if place_held else SET_DOWN_FROM,
            "plan": [{**{k: t[k] for k in ("stone", "column", "layer", "carry_z")}, "pick": _pose_dict(t["pick"]),
                      "place": _pose_dict(t["place"])} for t in plan],
            "stones": [], "result": "running"}
@@ -417,7 +418,7 @@ def run(robot, plan: list, recipe: Recipe = Recipe(), held_check=held_auto, conf
             t0 = time.time()
             try:
                 lay_stone(robot, t, recipe, held_check, rec, status, sleep, confirm=confirm,
-                          prepare_placement=prepare_placement, verify_descent=verify_descent)
+                          prepare_placement=prepare_placement, verify_descent=verify_descent, place_held=place_held)
                 rec["result"] = "placed"
             except BaseException as e:
                 rec["result"] = f"{type(e).__name__}: {e}"
