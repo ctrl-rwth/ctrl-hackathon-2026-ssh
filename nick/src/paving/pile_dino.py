@@ -112,7 +112,7 @@ def land(scan, r, s):
     f = stack.fit_outline(scan, (r["x"], r["y"]), r["top_z"], r["long_y"], search=40,
                           angles=np.arange(r["angle"] - 4, r["angle"] + 4.01, 0.25))
     st = stack.Stone(f["x"], f["y"], f["angle"], r["long_y"], r["top_z"], 0, r["top_z"], f["score"])
-    st = stack.check_grip(scan, st, {**s, "layer_top_z": r["top_z"]})     # its own height is its layer
+    st = stack.check_grip(scan, st, s)
     if st.ok and not cups_ok(scan, st):
         st.ok, st.reason = False, "missing or uneven depth at a suction cup"
     st.checks["dino_score"] = r["score"]

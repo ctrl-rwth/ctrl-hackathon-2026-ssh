@@ -519,11 +519,11 @@ class Planner:
                 self.refresh_slots()
         if role in ('overview', 'pile') and len(scan.B) >= 200:
             # Estimate a search plane from this pile, without a taught pile location.
-            z = float(np.percentile(scan.B[:, 2], 85))
+            z = stack.search_height(scan)
             if self.detector is None:
                 proposals = [{**c, 'search_z': z} for c in stack.far_candidates(scan, z)]
             else:
-                proposals = self.detector.propose(scan, self.settings['layer_top_z'])
+                proposals = self.detector.propose(scan, z)
             found = [c for c in proposals if self.outside_bed([c['x'], c['y']])]
             if found or role == 'pile':
                 self.far_scan = scan
@@ -545,8 +545,7 @@ class Planner:
                 on = np.linalg.norm(scan.B[:, :2] - xy, axis=1) < 30
                 if on.sum() < 50:
                     continue
-                settings = {**self.settings, 'layer_top_z': float(np.median(scan.B[on, 2]))}
-                stone = stack.examine(scan, candidate, settings)
+                stone = stack.examine(scan, candidate, self.settings)
                 if stone.ok and self.outside_bed([stone.x, stone.y]):
                     self.pickup = stone
                     break
@@ -565,12 +564,16 @@ class Planner:
         if np.linalg.norm(scan.tbc - self.far_scan.tbc) < 1:
             self.reasons.append('close scan repeats the overview camera position')
             return
-        for row in self.detector.match(self.far_scan, scan, self.candidates):
+        rows = self.detector.match(self.far_scan, scan, self.candidates)
+        levels = stack.visible_levels(row['pose']['top_z_mm'] for row in rows if 'pose' in row)
+        for row in rows:
             idx = row['id']
             if 'pose' not in row:
                 self.reasons.append(f"pile #{idx}: {row['reason']}")
                 continue
             pose = row['pose']
+            if levels and 'visible_level' not in pose:
+                pose.update(stack.level_evidence(pose['top_z_mm'], levels))
             stone = pile_model.qualify(scan, pose, self.settings)
             if not self.outside_bed([stone.x, stone.y]):
                 stone.ok, stone.reason = False, 'model overlaps the bed'
@@ -612,9 +615,8 @@ class Planner:
             return None
         grip = self.pickup
         settings = self.settings
-        contact_offset = settings['pressed_z'] - settings['layer_top_z']
+        contact_offset = settings['grip_z_offset_mm']
         pick = stack.pick_pose(grip, self.reference, settings)
-        pick.z = grip.top_z + contact_offset
         bed_yaw = math.degrees(math.atan2(self.frame.axes[1, 0], self.frame.axes[0, 0]))
         for stone, ground in self.slots:
             top = self.frame.to_base([stone['x_mm'], stone['y_mm'], ground + stone['height_mm']])
@@ -699,7 +701,7 @@ class Planner:
         yaw = (heading(measured_yaw) - heading(stone['angle_deg']) + 90) % 180 - 90
         grip_yaw = place_yaw + yaw
         px, py = stack.tool_xy(top[:2], grip_yaw, self.settings)
-        contact = self.settings['pressed_z'] - self.settings['layer_top_z']
+        contact = self.settings['grip_z_offset_mm']
         pick = Pose(float(px), float(py), float(top[2]) + contact, stack.turn_z(place.q, yaw), place.conf)
         seat_top = self.frame.to_base([stone['x_mm'], stone['y_mm'], reference.ground + stone['height_mm']])
         if not (self.camera_room(scan, pick, grip_yaw, top[2])

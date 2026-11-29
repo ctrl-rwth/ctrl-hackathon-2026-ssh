@@ -20,13 +20,13 @@ from .robot import Pose, RobotError, connect
 
 
 def validate_settings(settings):
-    numeric = ('out_mm', 'along_mm', 'layer_top_z', 'pressed_z', 'layer_pitch', 'camera_room_mm',
+    numeric = ('out_mm', 'along_mm', 'grip_z_offset_mm', 'camera_room_mm',
                'cup_diameter_mm', 'cup_spacing_mm', 'close_tool_z_above_top')
     for key in numeric:
         value = settings.get(key)
         if type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError(f'Run2 settings require a finite number for {key}')
-    for key in ('layer_pitch', 'cup_diameter_mm', 'cup_spacing_mm', 'close_tool_z_above_top'):
+    for key in ('cup_diameter_mm', 'cup_spacing_mm', 'close_tool_z_above_top'):
         if settings[key] <= 0:
             raise ValueError(f'Run2 settings require a positive {key}')
     for key in ('ref_pose', 'scan_pose', 'camera_ip', 'port_2d', 'port_3d'):
@@ -206,7 +206,6 @@ def acquire_live(view, planner, context, directory, index):
                 candidate = planner.candidates[0]
                 he_offset = np.asarray(handeye['T_tool0_cam']['t_m']) * 1000
                 target = stack.close_look_pose(candidate, planner.reference, planner.settings, he_offset)
-                target.z = candidate['search_z'] + planner.settings['close_tool_z_above_top']
         else:
             if source not in poses:
                 raise ValueError(f'unknown observation pose: {source}')
@@ -538,7 +537,7 @@ def command(argv=None, planning_only=False):
             content = path.read_bytes()
             (inputs / 'wide_lens.json').write_bytes(content)
             report['inputs']['wide_lens.json'] = {'file': str(path.resolve()), 'sha256': hashlib.sha256(content).hexdigest()}
-        settings = json.loads((inputs / 'stack.json').read_text())
+        settings = stack.load_settings(inputs / 'stack.json')
         validate_settings(settings)
         run_lens = json.loads((inputs / 'wrist_rgb.json').read_text())['extrinsic_optic_to_user']
         if not all(math.isfinite(run_lens[k]) for k in ('rot_x', 'rot_y', 'rot_z', 'trans_x', 'trans_y', 'trans_z')):

@@ -9,7 +9,7 @@ stone the wrist camera chooses which stone to pick:
 3. close look: camera about 45 cm straight above the area, taught wrist orientation (no wrist turn);
 4. the model outlines every stone; they are tried closest to the robot first until one passes the grip checks
    (cups, flatness, higher neighbour, camera room) - run3 stopped at the first refusal;
-5. pick pose = taught orientation turned by the stone's angle, height from the touched reference plus whole layers.
+5. pick pose = taught orientation turned by the stone's angle, height from the measured stone top plus the pressed flange offset.
 
 Placing stays at the taught spots. Nothing here moves the arm down to a stone; run.py does that.
 """
@@ -112,10 +112,10 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
     out(f"scan pose '{scan_pose}' (joint move)")
     robot.move_joints(store[scan_pose]["joints"], speed=60)
     far = grab("far")
-    areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
+    areas = det.propose(far, stack.search_height(far))               # closest to the robot first
     out(f"{len(areas)} flat areas on the pile")
     for area in areas[:tries]:
-        look = stack.close_look_pose(dict(x=area["x"], y=area["y"], angle=0.0, long_y=True), ref, s, far.cam_in_tool)
+        look = stack.close_look_pose({**area, "angle": 0.0, "long_y": True}, ref, s, far.cam_in_tool)
         if box is not None and not all(box[k][0] <= getattr(look, k) <= box[k][1] for k in "xyz"):
             out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
             continue

@@ -334,7 +334,7 @@ def qualify(scan, pose, settings):
     """Keep measured localization even when the physical gripper cannot use it."""
     x, y = pose["centre_xy_mm"]
     yaw, z = pose["yaw_from_base_y_deg"], pose["top_z_mm"]
-    layer = round((z - settings["layer_top_z"]) / settings["layer_pitch"])
+    layer = pose.get("visible_level", 0)
     stone = stack.Stone(x, y, yaw, True, z, layer, z, pose["outline_iou"])
     # Measured gripper dimensions from Vlad's cup fit. Both circular lips must
     # fit the measured rectangle and both contact areas need flat depth support.

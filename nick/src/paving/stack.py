@@ -3,13 +3,12 @@
 The stack changes (other teams take stones, layers have holes), so the pick position cannot be fixed. Idea:
 
     far scan   2D outlines give candidate stones in the robot's base frame (positions only; depth from 1 m
-               read up to 60 mm wrong on 28 Nov, so no heights are taken from it)
-    close scan camera about 0.5 m above one candidate: the DEPTH camera says which layer the stone is on (snapped
-               to the known 78 mm layer pitch), whether its top is flat and complete, whether something higher
+               read up to 60 mm wrong on 28 Nov, so it supplies only a rough search height)
+    close scan camera about 0.5 m above one candidate: the DEPTH camera measures the stone top and checks whether its top is flat and complete, whether something higher
                stands next to it, and whether the camera housing has room beside it; the 2D outline at that
                height gives the centre (about +-2 mm across, +-3 mm along) and the angle
     pick pose  taught orientation turned by the stone's angle, tool xy from the stone centre and the gripper
-               offsets, pressed height from a TOUCHED reference height plus whole layers
+               offsets, pressed height from the measured stone top plus the flange-to-top offset
 
 Everything measured by the camera goes through the hand-eye calibration file, so a new calibration changes the
 result without any other edit. Taught poses do not depend on it.
@@ -25,7 +24,7 @@ A scan is <name>.npz (P: depth points in the colour camera's frame, metres; tool
 quaternion w,x,y,z) with the 2D picture next to it as <name>.png or .jpg.
 
 Site numbers live in Nick’s Run2 profile (run2_config/stack.json). NOT verified on the
-robot yet: the camera-room rule, the layer snapping, and along_mm = 0 (measure it with a ruler on a held stone).
+robot yet: the camera-room rule and along_mm = 0 (measure it with a ruler on a held stone).
 """
 from __future__ import annotations
 
@@ -49,7 +48,46 @@ LENS_INFO_CANDIDATES = [CONFIG_DIR / "wrist_rgb.json"]
 
 
 def site(path: Path = SITE_FILE) -> dict:
-    return json.loads(path.read_text())
+    return load_settings(path)
+
+
+def load_settings(path: Path) -> dict:
+    settings = json.loads(path.read_text())
+    # Preserve replay of older input snapshots without letting two height settings coexist.
+    if "pressed_z" in settings or "layer_top_z" in settings:
+        if "grip_z_offset_mm" in settings or not {"pressed_z", "layer_top_z"} <= settings.keys():
+            raise ValueError("ambiguous or incomplete Run2 contact height settings")
+        values = (settings.pop("pressed_z"), settings.pop("layer_top_z"))
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+            raise ValueError("legacy Run2 contact heights must be finite numbers")
+        settings["grip_z_offset_mm"] = values[0] - values[1]
+    settings.pop("layer_pitch", None)
+    return settings
+
+
+def search_height(scan):
+    """Rough overview plane used to find candidates before a close-up."""
+    heights = scan.B[:, 2]
+    heights = heights[np.isfinite(heights)]
+    if not len(heights):
+        raise ValueError("no finite pile depth for a search height")
+    return float(np.percentile(heights, 85))
+
+
+def visible_levels(heights):
+    """Group flat faces within the 12 mm depth spread allowed by the grip check."""
+    groups = []
+    for z in sorted(float(z) for z in heights if math.isfinite(z)):
+        if not groups or z - groups[-1][0] > 12:
+            groups.append([])
+        groups[-1].append(z)
+    return [float(np.median(group)) for group in groups]
+
+
+def level_evidence(z, levels):
+    """Gaps may span hidden layers. Level zero is the lowest visible face."""
+    return dict(visible_level=min(range(len(levels)), key=lambda i: abs(z - levels[i])),
+                visible_levels_z_mm=levels, visible_gaps_mm=np.diff(levels).tolist())
 
 
 # ---------------------------------------------------------------- geometry helpers
@@ -228,7 +266,7 @@ def far_candidates(scan: Scan, z: float, max_n: int = 12, min_sep: float = 70.0)
             if cover[m > 0].mean() < 0.8:               # the whole footprint must lie on the stack
                 continue
             out.append({"x": float(x0 + cc), "y": float(y0 + rr), "angle": stack[arg[rr, cc]][1], "long_y": long_y,
-                        "score": float(best[rr, cc])})
+                        "score": float(best[rr, cc]), "search_z": float(z)})
     out.sort(key=lambda d: -d["score"])
     kept = []
     for d in out:
@@ -252,8 +290,8 @@ class Stone:
     angle: float               # deg, long side against base y (long_y) or base x
     long_y: bool
     top_z: float               # depth median on the stone top (close scan)
-    layer: int                 # 0 = reference layer, +1 = one layer higher, -1 = one lower
-    layer_z: float             # top height snapped to the layer pitch
+    layer: int                 # rank among visible levels, from lowest to highest
+    layer_z: float             # measured height used for clearance checks
     score: float
     yaw: float | None = None   # gripper turn about base z chosen for the pick
     ok: bool = False
@@ -287,15 +325,9 @@ def examine(scan: Scan, cand: dict, s: dict, allow_flip: bool = False, min_score
         st.reason = f"only {int(on.sum())} depth points on the stone (need 50): not in the close view"
         return st
     z = float(np.median(B[on, 2]))
-    k = int(round((z - s["layer_top_z"]) / s["layer_pitch"]))
-    layer_z = s["layer_top_z"] + k * s["layer_pitch"]
-    st.top_z, st.layer, st.layer_z = z, k, layer_z
+    st.top_z = st.layer_z = z
     st.checks["depth_points"] = int(on.sum())
-    st.checks["off_layer_mm"] = round(z - layer_z, 1)
-    if abs(z - layer_z) > 20:
-        st.reason = f"top at {z:.0f} is {z - layer_z:+.0f} mm off the nearest layer height ({layer_z:.0f}): not a stone lying flat on a layer"
-        return st
-    f = fit_outline(scan, (cand["x"], cand["y"]), layer_z, cand["long_y"])
+    f = fit_outline(scan, (cand["x"], cand["y"]), z, cand["long_y"])
     st.x, st.y, st.angle, st.score = f["x"], f["y"], f["angle"], f["score"]
     return check_grip(scan, st, s, allow_flip, min_score)
 
@@ -323,6 +355,9 @@ def check_grip(scan, st, s, allow_flip=False, min_score=40.0):
     zs = B[on, 2]
     if len(zs) < 50:
         st.reason = "insufficient close depth on the fitted face"
+        return st
+    if not math.isfinite(st.top_z) or abs(float(np.median(zs)) - st.top_z) > 12:
+        st.reason = "fitted face height disagrees with the close depth"
         return st
     # 80/20 and an inlier plane: the wrist depth has ~10% stray points at stone joints (29 Nov live pile)
     spread = float(np.subtract(*np.percentile(zs, [80, 20])))
@@ -385,10 +420,7 @@ def grid_cells(anchor: Stone, along=(-2, 2), across=(-3, 3), joint: float = 3.0)
 
 
 def occupancy(scan: Scan, cells: list, s: dict, min_points: int = 40) -> list:
-    """What the depth camera sees in each grid cell: which layer the surface is on, relative to the reference layer.
-    state: "stone" (flat top on a layer), "uneven" (two heights in the cell: a shifted stone or an edge), or
-    "unseen" (too few depth points). layer 0 = reference layer, -1 = one layer lower (a hole down to the next
-    layer), and so on. The top layer is the cells with the highest layer number."""
+    """Classify cells and rank the observed flat surfaces from lowest to highest."""
     B = scan.B
     out = []
     for c in cells:
@@ -400,24 +432,28 @@ def occupancy(scan: Scan, cells: list, s: dict, min_points: int = 40) -> list:
         else:
             z = float(np.median(B[m, 2]))
             spread = float(np.subtract(*np.percentile(B[m, 2], [90, 10])))
-            d.update(state="stone" if spread <= 15 else "uneven", layer=int(round((z - s["layer_top_z"]) / s["layer_pitch"])),
+            d.update(state="stone" if spread <= 15 else "uneven", layer=None,
                      top_z=round(z, 1), spread_mm=round(spread, 1), points=int(m.sum()))
         out.append(d)
+    flat = [cell for cell in out if cell["state"] == "stone"]
+    levels = visible_levels(cell["top_z"] for cell in flat)
+    for cell in flat:
+        evidence = level_evidence(cell["top_z"], levels)
+        cell.update(layer=evidence["visible_level"], **evidence)
     return out
 
 
 def pick_pose(st: Stone, ref: Pose, s: dict) -> Pose:
-    """Tool pose PRESSED on the stone: taught orientation turned by the stone's angle; height from the touched
-    reference plus whole layers (the depth reading itself is not added)."""
+    """Pressed flange height is the observed stone top plus the cup offset."""
     t = tool_xy((st.x, st.y), st.yaw, s)
-    return Pose(float(t[0]), float(t[1]), s["pressed_z"] + st.layer * s["layer_pitch"], turn_z(ref.q, st.yaw), ref.conf)
+    return Pose(float(t[0]), float(t[1]), st.top_z + s["grip_z_offset_mm"], turn_z(ref.q, st.yaw), ref.conf)
 
 
 def close_look_pose(cand: dict, ref: Pose, s: dict, cam_in_tool) -> Pose:
     """Tool pose that puts the camera straight above the candidate for the close scan."""
     yaw = grip_yaws(cand["angle"], cand["long_y"], False)[0]
     t = np.array([cand["x"], cand["y"]]) - rz(yaw, (cam_in_tool[2], cam_in_tool[0]))
-    return Pose(float(t[0]), float(t[1]), s["layer_top_z"] + s["close_tool_z_above_top"], turn_z(ref.q, yaw), ref.conf)
+    return Pose(float(t[0]), float(t[1]), cand["search_z"] + s["close_tool_z_above_top"], turn_z(ref.q, yaw), ref.conf)
 
 
 def order_candidates(cands: list, near=None) -> list:
@@ -489,7 +525,7 @@ def grab_scan(robot, s: dict, handeye: dict, name="scan", save_dir: Path | None 
 # ---------------------------------------------------------------- the search: far scan, then close looks
 def find_stone(far: Scan, close_for, s: dict, near=None, allow_flip=False, tries: int = 3, out=print):
     """close_for(candidate) -> Scan taken above that candidate. Returns (stone or None, everything examined)."""
-    cands = order_candidates(far_candidates(far, s["layer_top_z"]), near)
+    cands = order_candidates(far_candidates(far, search_height(far)), near)
     out(f"far scan: {len(cands)} candidate stones" + (f", nearest to ({near[0]:.0f}, {near[1]:.0f}) first" if near is not None else ""))
     seen = []
     for cand in cands[:tries]:
@@ -527,7 +563,7 @@ def camera_pick(robot, s: dict | None = None, store: dict | None = None, near=No
 
     st, seen = find_stone(far, close_for, s, near, allow_flip, tries, out)
     if save_dir is not None and seen:
-        annotate(far, seen, s["layer_top_z"], save_dir / "stones.jpg")
+        annotate(far, seen, search_height(far), save_dir / "stones.jpg")
         (save_dir / "stones.json").write_text(json.dumps([asdict(x) for x in seen], indent=1))
     return (pick_pose(st, ref, s), st) if st is not None else (None, None)
 
@@ -553,7 +589,7 @@ def main(argv=None) -> int:
     s = site()
     if a.cmd == "read":
         sc = load_scan(a.scan, a.handeye)
-        cands = far_candidates(sc, s["layer_top_z"])
+        cands = far_candidates(sc, search_height(sc))
         print(f"{a.scan.name}: tool at ({sc.tool[0]:.0f}, {sc.tool[1]:.0f}, {sc.tool[2]:.0f}), {len(sc.B)} depth points, {len(cands)} outline candidates")
         if a.far:
             for i, c in enumerate(cands):
@@ -572,9 +608,9 @@ def main(argv=None) -> int:
                 for i in sorted({c["i"] for c in occ}):
                     row = [next(c for c in occ if c["i"] == i and c["j"] == j) for j in sorted({c["j"] for c in occ})]
                     print("  i=%+d  " % i + "  ".join("  ." if c["state"] == "unseen" else ("%+3d" % c["layer"] if c["state"] == "stone" else "  ~") for c in row))
-                print("  (number = layer of the top surface there, 0 = reference layer; ~ = uneven; . = not seen)")
+                print("  (number = layer of the top surface there, 0 = lowest visible level; ~ = uneven; . = not seen)")
         if a.out:
-            annotate(sc, stones, s["layer_top_z"], a.out)
+            annotate(sc, stones, search_height(sc), a.out)
             print(f"picture: {a.out}")
         return 0
 

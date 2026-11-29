@@ -58,12 +58,13 @@ otherwise indicated. Initial values match the versioned team Run2 profile.
                          need at least 190 mm of stone length.
   camera_room_mm = 30    The measured surface under the camera must be at least
                          this far below the stone top at pickup.
-  layer_top_z = -164     Measured stone-top height on the reference layer,
-                         in the robot base's coordinate system.
-  pressed_z = -119       Height of the flange when the cups pressed onto that
-                         reference stone. Run2 uses the 45 mm difference
-                         above the detected top for its pick height.
-  layer_pitch = 78       Vertical difference between adjacent stone layers.
+  grip_z_offset_mm = 45  Pressed flange height above the stone top. A close
+                         scan measuring a top at -160 mm gives a flange target
+                         of -115 mm. Source and destination share this offset.
+                         Run2 reports gaps between distinct visible stone tops
+                         in the close model view. One level gives no gap.
+                         A gap can span hidden layers. Picks use the measured
+                         top directly, even if spacing varies.
   ref_pose = row_pick    Saved pose that supplies the starting grip orientation.
   scan_pose = grab_start Saved overview pose for the stack helper. Automatic
                          Run2 uses its own --pile-view (default stack_view_high).

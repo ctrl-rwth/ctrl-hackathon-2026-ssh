@@ -246,15 +246,16 @@ class DepthFirstDetector:
             if s["height"] < top - 3 * H:                     # floor or ground, not the pile
                 continue
             good.append(s)
+        def base(s):
+            return close.Rbc @ s["centre"] + close.tbc
+
+        levels = stack.visible_levels(base(s)[2] for s in good)
         rows = []
         cam_in_tool = getattr(close, "cam_in_tool", None)
         for c in candidates:
             if not good:
                 rows.append({"id": c["id"], "reason": "no complete, flat 195 x 95 stone on the top level in the close view"})
                 continue
-
-            def base(s):
-                return close.Rbc @ s["centre"] + close.tbc
 
             def score(s):
                 d = float(np.hypot(*(base(s)[:2] - [c["x"], c["y"]])))
@@ -286,5 +287,6 @@ class DepthFirstDetector:
                 size_mm=[float(s["length"]), float(s["width"])], outline_iou=float(s["fill"]),
                 depth_points=s["depth_points"], depth_spread_mm=s["spread"], outline_source="depth-first SAM mask",
                 normal_base=[float(v) for v in nb], tilt_deg=float(s["tilt_up"]), lean_deg=float(s["lean"]),
-                camera_side_surface_z={f"{k:.0f}": v for k, v in rooms.items()}, poly_mm=corners)})
+                camera_side_surface_z={f"{k:.0f}": v for k, v in rooms.items()}, poly_mm=corners,
+                **stack.level_evidence(cb[2], levels))})
         return rows
