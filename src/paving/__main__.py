@@ -14,6 +14,16 @@ def camera_run(argv=None):
     return main(argv)
 
 
+def learn_slide(argv=None):
+    import argparse as ap_
+    p = ap_.ArgumentParser(prog="learn-slide", description="slide-in offset from a recorded hand-guided insertion")
+    p.add_argument("demo_dir"); p.add_argument("--before-mm", type=float, default=40.0)
+    a = p.parse_args(argv)
+    dx, dy, dz = run.learn_slide(a.demo_dir, a.before_mm)
+    print(f"--slide {dx} {dy} {dz}")
+    return 0
+
+
 def camera_run3(argv=None):
     from .run3 import main
     return main(argv)
@@ -29,6 +39,7 @@ COMMANDS = {
     "run2": (camera_run, "Replay camera discovery or run a supervised live cycle."),
     "run3": (camera_run3, "run2 as run live on 29 Nov night (depth-first, frozen reference)."),
     "run4": (camera_run4, "run3 with Johan's stack picker + Grounding DINO for the pile (no SAM)."),
+    "learn-slide": (learn_slide, "Learn the diagonal set-down from a recorded hand-guided insertion."),
     "status": (cli.status, "Read the controller state and tool position."),
     "setup": (cli.setup, "Install, start, or unload the RAPID module."),
     "positions": (cli.positions, "List, save, or revisit taught poses."),

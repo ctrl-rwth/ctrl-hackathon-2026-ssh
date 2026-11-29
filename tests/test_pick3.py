@@ -70,3 +70,23 @@ def test_camera_pick_on_a_higher_layer_raises_the_carry():
     log = run.run(robot, plan, held_check=run.held_auto, pick_provider=lambda r, t: high, out=lambda *a: None,
                   box={"x": (-1500, 1050), "y": (-800, 800), "z": (-320, 950)})
     assert log["result"] == "done"
+
+
+def test_slide_in_lowers_beside_the_slot_then_moves_diagonally_in(tmp_path):
+    import json as js
+    from src.paving import run
+
+    class Bot:
+        def __init__(self):
+            self.p, self.moves, self.vac = Pose(0.0, 0.0, 100.0, (1, 0, 0, 0)), [], True
+        def pose(self): return self.p
+        def move(self, p, speed=30, linear=True): self.moves.append((round(p.x), round(p.y), round(p.z), speed)); self.p = p
+        def vacuum(self, on): self.vac = on
+    b = Bot()
+    run.set_down(b, 10.0, 20.0, -17.0, (1, 0, 0, 0), (0, 0, 0, 0), slide=(25.0, -25.0, 8.0))
+    assert b.moves[-2][:3] == (35, -5, 8) and b.moves[-1][:3] == (10, 20, 0) and b.moves[-1][3] == 5 and b.vac is False
+    rows = [dict(x=35.0, y=-5.0, z=60.0, suction_on=True), dict(x=35.0, y=-5.0, z=8.0, suction_on=True),
+            dict(x=22.0, y=8.0, z=4.0, suction_on=True), dict(x=10.0, y=20.0, z=0.0, suction_on=True),
+            dict(x=10.0, y=20.0, z=0.0, suction_on=False)]
+    (tmp_path / "poses.jsonl").write_text("\n".join(js.dumps(r) for r in rows))
+    assert run.learn_slide(tmp_path) == (25.0, -25.0, 8.0)

@@ -54,10 +54,26 @@ SET_DOWN_POSITION_TOL_MM = 2.0
 
 
 def set_down(robot, x, y, touch_z, q, conf, *, slow_descent_mm=SET_DOWN_SLOW_MM,
-             before_descent=None, before_release=None):
-    """Lower a held block to its seated height and release after any required checks."""
+             before_descent=None, before_release=None, slide=None):
+    """Lower a held block to its seated height and release after any required checks.
+    slide = (dx, dy, dz) in base mm: lower the block in the free space at (x+dx, y+dy) down to seat + dz, then move it
+    diagonally into the slot (toward the corner of the laid neighbours) at 5 mm/s instead of straight down."""
     seat = touch_z + FIRST_TOUCH_ABOVE_PRESSED
     approach = seat + slow_descent_mm
+    if slide is not None:
+        dx, dy, dz = slide
+        robot.move(Pose(x + dx, y + dy, max(approach, seat + dz + SET_DOWN_SLOW_MM), q, conf), speed=30, linear=True)
+        robot.move(Pose(x + dx, y + dy, seat + dz, q, conf), speed=5, linear=True)       # down beside the slot
+        robot.move(Pose(x, y, seat, q, conf), speed=5, linear=True)                      # diagonally into the corner
+        actual = robot.pose()
+        if not math.dist((actual.x, actual.y, actual.z), (x, y, seat)) <= SET_DOWN_POSITION_TOL_MM:
+            raise RobotError("slide-in did not reach the seat")
+        time.sleep(0.5)
+        if before_release is not None:
+            before_release()
+        robot.vacuum(False)
+        time.sleep(1.0)
+        return
 
     def require_position(z, stage):
         actual = robot.pose()
@@ -103,6 +119,7 @@ class Recipe:
     carry_speed_empty: float = 200.0   # the way back with an empty gripper
     empty_up_speed: float = 100.0  # straight up with an empty gripper (50 until 28 Nov)
     retreat: float = 60.0          # lift after release, at lift_speed
+    slide: tuple | None = None     # (dx, dy, dz) base mm: diagonal slide-in to the seat (see set_down); None = straight down
 
 
 class NotHeld(RuntimeError):
@@ -330,8 +347,11 @@ def lay_stone(robot, t: dict, recipe: Recipe, held_check, rec: dict, status: dic
                 "seating", "Brick resting flat on the bedding and clear of neighbours? Release suction?"),
         }
     # set_down takes the pressed height of a pick and stops 17 mm above it = our taught seated height
+    slide = t.get("slide", recipe.slide)
+    if slide is not None:
+        rec["slide_in"] = list(slide)
     steps("set down and release", lambda: set_down(
-        robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf, **checks))
+        robot, pl.x, pl.y, pl.z - FIRST_TOUCH_ABOVE_PRESSED, pl.q, pl.conf, slide=slide, **checks))
     status["holding"] = False
     steps("lift after release", lambda: robot.move(_at(pl, pl.z + recipe.retreat), speed=recipe.lift_speed, linear=True))
 
@@ -430,6 +450,10 @@ def main(argv=None) -> int:
     ap.add_argument("pick", help="positions.json name: tool pose PRESSED on the first stack stone (top layer)")
     ap.add_argument("place", help="positions.json name: tool pose with the stone SEATED at the first row spot")
     ap.add_argument("-n", "--stones", type=int, default=1)
+    ap.add_argument("--slide", nargs=3, type=float, metavar=("DX", "DY", "DZ"),
+                    help="diagonal set-down: lower the stone at seat + (DX, DY) base mm down to DZ above the seat in free "
+                         "space, then slide it diagonally into the slot; learn the numbers from a hand demonstration with "
+                         "scripts/paving.py learn-slide")
     ap.add_argument("--place-list", help="comma-separated positions.json names, one seat per stone in this order "
                                          "(the paving plan's taught slots, e.g. plan_137,plan_143,...); PLACE is then "
                                          "only a label")
@@ -491,7 +515,7 @@ def main(argv=None) -> int:
                 direction(pick, xy=a.pick_dir_xy) if a.pick_dir_xy else (0.0, 0.0))
     if a.pick_from_camera and pick_dir == (0.0, 0.0):
         pick_dir = (0.0, 1.0)   # not used: the camera chooses every pick
-    recipe = Recipe(carry_speed=a.carry_speed)
+    recipe = Recipe(carry_speed=a.carry_speed, slide=tuple(a.slide) if a.slide else None)
     places = ([load_pose(store, n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
               if a.place_list else None)
     picks = None
@@ -586,3 +610,20 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def learn_slide(demo_dir, before_mm: float = 40.0) -> tuple:
+    """Slide-in offset (dx, dy, dz) from a recorded hand-guided insertion (rec_motion: poses.jsonl): the seat is the last
+    pose before the suction went off; the start of the slide is the last pose, going back in time, that is still within
+    BEFORE_MM of the seat. Returns that start minus the seat, in base mm."""
+    rows = [json.loads(line) for line in Path(demo_dir, "poses.jsonl").read_text().splitlines() if line.strip()]
+    off = next((i for i in range(1, len(rows)) if rows[i - 1]["suction_on"] and not rows[i]["suction_on"]), None)
+    if off is None:
+        raise SystemExit("no suction release in this recording")
+    seat = rows[off - 1]
+    start = seat
+    for r in reversed(rows[:off]):
+        if math.dist((r["x"], r["y"], r["z"]), (seat["x"], seat["y"], seat["z"])) > before_mm:
+            break
+        start = r
+    return (round(start["x"] - seat["x"], 1), round(start["y"] - seat["y"], 1), round(start["z"] - seat["z"], 1))
