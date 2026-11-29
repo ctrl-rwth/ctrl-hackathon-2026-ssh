@@ -106,18 +106,19 @@ LAST_REAL_BOX = {"x": (-1100.0, 850.0), "y": (-900.0, 400.0), "z": (-300.0, 900.
 @dataclass
 class Recipe:
     """Heights (mm) and speeds (mm/s). The pick and set-down numbers are the ones that worked on 28 Nov."""
+    # 29 Nov 10:20 (Johan, demo): every speed about doubled
     hover: float = 50.0            # above the pressed height: down to here at approach_speed with an empty gripper
-    approach_speed: float = 120.0  # free air, empty: 30 until 28 Nov, 60 until 29 Nov 07:20
-    press_speed: float = 15.0
+    approach_speed: float = 200.0  # free air, empty: 30 until 28 Nov, 60 until 29 Nov 07:20
+    press_speed: float = 30.0
     press_last_mm: float = 6.0
-    press_last_speed: float = 5.0
+    press_last_speed: float = 10.0
     settle_s: float = 2.5          # suction on -> wait -> lift
-    lift_speed: float = 40.0       # every straight move up with a stone (20 until 29 Nov 07:20)
+    lift_speed: float = 80.0       # every straight move up with a stone (20 until 29 Nov 07:20)
     check_lift: float = 40.0       # lift this far, then the held-check
     check_wait_s: float = 1.0
-    carry_speed: float = 150.0     # carry WITH a stone (joint-1 turn; 100 until 29 Nov 07:20)
-    carry_speed_empty: float = 250.0   # the way back with an empty gripper (200 until 29 Nov 07:20)
-    empty_up_speed: float = 150.0  # straight up with an empty gripper (50 until 28 Nov, 100 until 29 Nov)
+    carry_speed: float = 250.0     # carry WITH a stone (joint-1 turn; 100 until 29 Nov 07:20)
+    carry_speed_empty: float = 400.0   # the way back with an empty gripper (200 until 29 Nov 07:20)
+    empty_up_speed: float = 250.0  # straight up with an empty gripper (50 until 28 Nov, 100 until 29 Nov)
     retreat: float = 60.0          # lift after release, at lift_speed
     slide: tuple | None = None     # (dx, dy, dz) base mm: diagonal slide-in to the seat (see set_down); None = straight down
 

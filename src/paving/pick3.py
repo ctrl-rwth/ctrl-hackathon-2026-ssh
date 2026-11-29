@@ -239,7 +239,7 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
         out(f"straight up to z {SAFE_Z:.0f} first")
         robot.move(Pose(here.x, here.y, SAFE_Z, here.q, here.conf), speed=150, linear=True)
     out(f"scan pose '{scan_pose}' (joint move)")
-    robot.move_joints(store[scan_pose]["joints"], speed=150)
+    robot.move_joints(store[scan_pose]["joints"], speed=300)
     far = grab("far")
     if look_at is not None:     # operator aims the close look (29 Nov: take the higher stones off first)
         areas = [dict(x=float(look_at[0]), y=float(look_at[1]))]
@@ -258,7 +258,7 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
             out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
             continue
         out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
-        robot.move(look, speed=120, linear=True)
+        robot.move(look, speed=250, linear=True)
         close = grab(f"close_{area['x']:.0f}_{area['y']:.0f}")
         st = choose(det, close, s, out, skip)
         if st is None and extra == 0:

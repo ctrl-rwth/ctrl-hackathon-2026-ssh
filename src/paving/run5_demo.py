@@ -21,7 +21,7 @@ SLOTS = {158: (1, 0), 157: (-1, -1), 147: (1, -1)}
 DEMO_ORDER = (158, 157)
 STAGE_MM = 25.
 ABOVE_BEDDING_MM = 40.
-LOW_SPEED = 5.
+LOW_SPEED = 12.   # 5 until 29 Nov 10:20 (Johan: faster for the demo)
 REPLAY_BOX = {'x': (-1500., 1050.), 'y': (-800., 800.), 'z': (-320., 900.)}
 
 
@@ -137,12 +137,12 @@ def place_paver(robot, seat, slide, box, confirm, capture=None, record=lambda *_
         raise RobotError(f'{label}: {error}. Recovery withheld: {reason}.{stopped_at}') from error
 
     for attempt in range(run3.MAX_DESCENT_RETRIES + 1):
-        move(high, 20., 'stage sideways while high')
+        move(high, 60., 'stage sideways while high')
         if capture:
             record('wrist', **capture('before' if attempt == 0 else f'retry_{attempt}'))
         check('Clear space on the open side? Lower to the slide height?', high)
         try:
-            move(approach, 30., 'lower above open entry')
+            move(approach, 80., 'lower above open entry')
         except RobotError as exc:
             review_stop(exc, high, approach, 'lower above open entry', attempt, guarded=False)
         legs = ((approach, stage, None, 'lower to 40 mm above bedding'),
