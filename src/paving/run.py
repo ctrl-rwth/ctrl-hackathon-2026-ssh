@@ -146,21 +146,24 @@ def direction(base: Pose, toward: Pose | None = None, xy=None) -> tuple:
 
 def build_plan(pick: Pose, place: Pose, n: int, place_dir=(0.0, 0.0), pick_dir=(0.0, 0.0), place_pitch=200.0,
                pick_pitch=198.0, per_layer: int | None = None, layer_height=STONE[2], start_layer=0, start=0,
-               carry_z: float | None = None, clear=150.0) -> list:
+               carry_z: float | None = None, clear=150.0, places: list | None = None) -> list:
     """One entry per stone: pick pose (pressed height), place pose (seated height), carry height.
-    Stone i: stack column i % per_layer, stack layer start_layer + i // per_layer, row spot i."""
+    Stone i: stack column i % per_layer, stack layer start_layer + i // per_layer, row spot i, or places[i] when
+    the seats are taught one by one (the paving plan's slots in laying order)."""
     per_layer = per_layer or n
-    if n > 1 and place_dir == (0.0, 0.0):
+    if places is not None and len(places) < n:
+        raise SystemExit(f"{n} stones but only {len(places)} taught places")
+    if n > 1 and place_dir == (0.0, 0.0) and places is None:
         raise SystemExit("more than one stone: give the row direction (--place-dir NAME or --place-dir-xy dx dy)")
     if min(n, per_layer) > 1 and pick_dir == (0.0, 0.0):
         raise SystemExit("more than one stone per stack layer: give --pick-dir NAME or --pick-dir-xy dx dy")
     if carry_z is None:  # clear of the stack top (first touch of the taught layer) and of the bed, whichever is higher
-        carry_z = max(pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z) + clear
+        carry_z = max([pick.z + FIRST_TOUCH_ABOVE_PRESSED, place.z] + [p.z for p in places or []]) + clear
     plan = []
     for i in range(start, n):
         col, layer = i % per_layer, start_layer + i // per_layer
         pk = pick.moved(col * pick_pitch * pick_dir[0], col * pick_pitch * pick_dir[1], -layer * layer_height)
-        pl = place.moved(i * place_pitch * place_dir[0], i * place_pitch * place_dir[1])
+        pl = places[i] if places is not None else place.moved(i * place_pitch * place_dir[0], i * place_pitch * place_dir[1])
         plan.append({"stone": i + 1, "column": col, "layer": layer, "pick": pk, "place": pl, "carry_z": carry_z})
     return plan
 
@@ -408,6 +411,9 @@ def main(argv=None) -> int:
     ap.add_argument("pick", help="positions.json name: tool pose PRESSED on the first stack stone (top layer)")
     ap.add_argument("place", help="positions.json name: tool pose with the stone SEATED at the first row spot")
     ap.add_argument("-n", "--stones", type=int, default=1)
+    ap.add_argument("--place-list", help="comma-separated positions.json names, one seat per stone in this order "
+                                         "(the paving plan's taught slots, e.g. plan_137,plan_143,...); PLACE is then "
+                                         "only a label")
     ap.add_argument("--place-dir", help="positions.json name: the row runs from PLACE toward this pose (x/y only)")
     ap.add_argument("--place-dir-xy", nargs=2, type=float, metavar=("DX", "DY"), help="row direction in base x/y")
     ap.add_argument("--place-pitch", type=float, default=200.0, help="mm between row spots (default 200 = 195 + 5)")
@@ -452,9 +458,13 @@ def main(argv=None) -> int:
                  direction(place, xy=a.place_dir_xy) if a.place_dir_xy else (0.0, 0.0))
     pick_dir = (direction(pick, toward=load_pose(store, a.pick_dir)) if a.pick_dir else
                 direction(pick, xy=a.pick_dir_xy) if a.pick_dir_xy else (0.0, 0.0))
+    if a.pick_from_camera and pick_dir == (0.0, 0.0):
+        pick_dir = (0.0, 1.0)   # not used: the camera chooses every pick
     recipe = Recipe(carry_speed=a.carry_speed)
+    places = ([load_pose(store, n.strip()).moved(dz=a.place_z_offset) for n in a.place_list.split(",") if n.strip()]
+              if a.place_list else None)
     plan = build_plan(pick, place, a.stones, place_dir, pick_dir, a.place_pitch, a.pick_pitch, a.per_layer,
-                      a.layer_height, a.start_layer, a.start, a.carry_z, a.clear)
+                      a.layer_height, a.start_layer, a.start, a.carry_z, a.clear, places)
 
     kind = "real" if a.real else "sim" if a.sim else "fake"
     print(f"robot: {kind} | pick '{a.pick}', place '{a.place}' | row direction ({place_dir[0]:+.3f}, {place_dir[1]:+.3f}) "

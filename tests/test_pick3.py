@@ -36,3 +36,12 @@ def test_offline_pick_gives_the_pressed_tool_pose(monkeypatch):
 def test_nothing_passes_gives_no_pick(monkeypatch):
     monkeypatch.setattr(pick3, "choose", lambda det, close, s, out=print: None)
     assert pick3.offline_pick(None, None, STORE, stack.site(), det=object()) is None
+
+
+def test_runner_places_at_the_taught_plan_slots_in_order():
+    from src.paving import run
+    pick = Pose(-785.0, -141.0, -121.0, (0.5, 0.5, 0.5, 0.5))
+    slots = [Pose(-445.0, -749.0, -243.0, (0.5, 0.5, 0.5, 0.5)), Pose(-371.0, -654.0, -295.0, (0.5, 0.5, 0.5, 0.5))]
+    plan = run.build_plan(pick, slots[0], 2, pick_dir=(0.0, 1.0), places=slots)
+    assert [t["place"] for t in plan] == slots
+    assert plan[0]["carry_z"] >= -243 + 150
