@@ -67,6 +67,9 @@ def main(argv=None) -> int:
     det = pick3.detector(a.picker)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     robot = connect()
+    used = []                       # stones already used: the next round takes a different one
+    if LOG.exists():                # ... also the ones of earlier runs, so every run teaches new stones
+        used += [tuple(json.loads(line)["stone"][:2]) for line in LOG.read_text().splitlines() if line.strip()]
     try:
         for k in range(1, a.rounds + 1):
             s = stack.site()
@@ -74,9 +77,10 @@ def main(argv=None) -> int:
             save = RUNS / "learn_grip" / f"{time.strftime('%Y%m%d-%H%M%S')}_r{k}"
             save.mkdir(parents=True, exist_ok=True)
             restart_if_needed(robot)
-            pk, st = pick3.camera_pick(robot, store, save, s=s, det=det, box=run.workspace_box(robot))
+            pk, st = pick3.camera_pick(robot, store, save, s=s, det=det, box=run.workspace_box(robot), skip=used)
             if pk is None:
                 print("no pickable stone: stop"); return 2
+            used.append((st.x, st.y))
             here = robot.pose()
             robot.move(Pose(pk.x, pk.y, max(here.z, pk.z + 150), pk.q, pk.conf), speed=60, linear=True)
             robot.move(Pose(pk.x, pk.y, pk.z + recipe.hover, pk.q, pk.conf), speed=recipe.approach_speed, linear=True)

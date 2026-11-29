@@ -60,8 +60,8 @@ def stone_poses(det, close) -> list:
     return poses
 
 
-def choose(det, close, s: dict, out=print):
-    """The closest stone that passes every grip check, or None."""
+def choose(det, close, s: dict, out=print, skip=()):
+    """The closest stone that passes every grip check, or None. skip: (x, y) of stones not to take again."""
     if type(det).__name__ == "JohanDinoDetector":
         from . import pile_dino
         for st in pile_dino.stones(det.model, close, s, first_ok=True):
@@ -71,6 +71,8 @@ def choose(det, close, s: dict, out=print):
                 return st
         return None
     for pose in stone_poses(det, close):
+        if any(math.dist(pose["centre_xy_mm"], xy) < 60 for xy in skip):
+            continue
         st = pile_model.qualify(close, pose, s)
         x, y = pose["centre_xy_mm"]
         off = pose["top_z_mm"] - (s["layer_top_z"] + st.layer * s["layer_pitch"])
@@ -96,7 +98,7 @@ def offline_pick(far, close, store: dict, s: dict | None = None, det=None, out=p
 
 
 def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None = None, det=None, out=print,
-                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None):
+                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None, skip=()):
     """With the robot: overview at the scan pose, close looks above the nearest areas. Returns (pick Pose, Stone)
     or (None, None). Moves only to the scan pose and the close-look poses, never down to a stone."""
     s = s or stack.site()
@@ -124,7 +126,7 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
             continue
         out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
         robot.move(look, speed=40, linear=True)
-        st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out)
+        st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out, skip)
         if st is not None:
             pk = stack.pick_pose(st, ref, s)
             out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "
