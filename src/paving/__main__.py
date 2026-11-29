@@ -19,10 +19,16 @@ def camera_run3(argv=None):
     return main(argv)
 
 
+def camera_run4(argv=None):
+    from .run4 import main
+    return main(argv)
+
+
 COMMANDS = {
     "plan2": (camera_plan, "Plan one camera-guided stone from recorded views."),
     "run2": (camera_run, "Replay camera discovery or run a supervised live cycle."),
     "run3": (camera_run3, "run2 as run live on 29 Nov night (depth-first, frozen reference)."),
+    "run4": (camera_run4, "run3 with Johan's stack picker + Grounding DINO for the pile (no SAM)."),
     "status": (cli.status, "Read the controller state and tool position."),
     "setup": (cli.setup, "Install, start, or unload the RAPID module."),
     "positions": (cli.positions, "List, save, or revisit taught poses."),
