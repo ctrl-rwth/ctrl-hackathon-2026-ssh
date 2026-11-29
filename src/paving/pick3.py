@@ -25,6 +25,7 @@ from . import pile_model, stack
 from .robot import Pose
 
 SAFE_Z = 300.0   # tool z before any joint move toward the pile
+MAX_LOOKS = 4           # close looks per pick at most (each one is a few seconds)
 MAX_REACH_MM = 1300.0   # stone centre from the base: clean grabs down to tool x -1275 on 29 Nov; the 1072 mm hit was the wrist on a stack behind it, not reach
 WRIST_CELL_MM = 20.0                              # wrist-side check: patch size
 WRIST_ZONE_CELLS = (120 / 20) * (240 / 20)        # the zone is 120 mm deep (110-230 behind the tool) x 240 mm wide
@@ -215,9 +216,12 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
     else:
         areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
         out(f"{len(areas)} flat areas on the pile")
-    areas, extra = list(areas[:tries]), 0
-    while areas:
+    areas, extra, looked = list(areas[:tries]), 0, []
+    while areas and len(looked) < MAX_LOOKS:
         area = areas.pop(0)
+        if any(math.hypot(area["x"] - a, area["y"] - b) < 80 for a, b in looked):
+            continue                                       # already seen from (almost) here
+        looked.append((area["x"], area["y"]))
         look = stack.close_look_pose(dict(x=area["x"], y=area["y"], angle=0.0, long_y=True), ref, s, far.cam_in_tool)
         if box is not None and not all(box[k][0] <= getattr(look, k) <= box[k][1] for k in "xyz"):
             out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
@@ -236,6 +240,12 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
                 out(f"  every stone here is blocked: look again at the higher stones around ({spot[0]:.0f}, {spot[1]:.0f}), "
                     f"layer {spot[2]:+d}")
                 areas.insert(0, dict(x=spot[0], y=spot[1]))
+        if st is None and len(looked) == 1:
+            # a close look is a few seconds: also look 20 cm to each side of the first area (Johan, 29 Nov)
+            for dx, dy in ((0.0, -200.0), (0.0, 200.0), (-150.0, 0.0)):
+                nx, ny = area["x"] + dx, area["y"] + dy
+                if math.hypot(nx, ny) <= MAX_REACH_MM:
+                    areas.append(dict(x=nx, y=ny))
         if st is not None:
             pk = stack.pick_pose(st, ref, s)
             out(f"pick: stone ({st.x:.0f}, {st.y:.0f}), tool pressed at ({pk.x:.0f}, {pk.y:.0f}, {pk.z:.0f}), "

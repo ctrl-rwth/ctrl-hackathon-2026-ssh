@@ -149,3 +149,26 @@ def test_higher_spot_finds_the_highest_layer_patch():
     close = SimpleNamespace(B=np.c_[xs.ravel(), ys.ravel(), z.ravel()])
     x, y, layer = pick3.higher_spot(close, s)
     assert layer == 2 and abs(x + 850) < 20 and abs(y + 430) < 20
+
+
+def test_camera_pick_takes_more_close_looks_when_the_first_has_no_stone(monkeypatch):
+    """Blocked first look -> second look at the higher stones -> then the areas beside it, at most MAX_LOOKS."""
+    from types import SimpleNamespace
+    ref = Pose(-900.0, -120.0, -119.0, (0.5, 0.5, 0.5, 0.5))
+    store = {"ref": {"x": ref.x, "y": ref.y, "z": ref.z, "q": list(ref.q), "conf": [0, 0, 0, 0]},
+             "pile_view": {"joints": [0] * 6}}
+    s = {"ref_pose": "ref", "layer_top_z": -164.0, "layer_pitch": 78.0}
+    robot = SimpleNamespace(pose=lambda: Pose(-900.0, -120.0, 390.0, ref.q), move=lambda *a, **k: None,
+                            move_joints=lambda *a, **k: None)
+    det = SimpleNamespace(propose=lambda far, z: [dict(x=-980.0, y=-220.0)])
+    looks = []
+    monkeypatch.setattr(pick3.stack, "close_look_pose", lambda a, *r: Pose(a["x"], a["y"], 390.0, ref.q))
+    monkeypatch.setattr(pick3, "higher_spot", lambda close, s: (-1160.0, -340.0, 1))
+    monkeypatch.setattr(pick3, "choose", lambda det, close, s, out, skip: None)
+
+    def grab(name):
+        looks.append(name)
+        return SimpleNamespace(cam_in_tool=None, B=None)
+    pk, st = pick3.camera_pick(robot, store, s=s, det=det, out=lambda *a: None, grab=grab)
+    assert pk is None and looks[0] == "far"
+    assert looks[1:] == ["close_-980_-220", "close_-1160_-340", "close_-980_-420", "close_-980_-20"]
