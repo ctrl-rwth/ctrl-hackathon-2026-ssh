@@ -138,7 +138,7 @@ def offline_pick(far, close, store: dict, s: dict | None = None, det=None, out=p
 
 
 def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None = None, det=None, out=print,
-                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None, skip=()):
+                grab=None, scan_pose: str = "pile_view", tries: int = 2, box: dict | None = None, skip=(), look_at=None):
     """With the robot: overview at the scan pose, close looks above the nearest areas. Returns (pick Pose, Stone)
     or (None, None). Moves only to the scan pose and the close-look poses, never down to a stone."""
     s = s or stack.site()
@@ -153,19 +153,23 @@ def camera_pick(robot, store: dict, save_dir: Path | None = None, s: dict | None
     here = robot.pose()
     if here.z < SAFE_Z:      # a joint move from low over laid stones can dip and hit them (29 Nov 03:30 stop)
         out(f"straight up to z {SAFE_Z:.0f} first")
-        robot.move(Pose(here.x, here.y, SAFE_Z, here.q, here.conf), speed=60, linear=True)
+        robot.move(Pose(here.x, here.y, SAFE_Z, here.q, here.conf), speed=150, linear=True)
     out(f"scan pose '{scan_pose}' (joint move)")
-    robot.move_joints(store[scan_pose]["joints"], speed=60)
+    robot.move_joints(store[scan_pose]["joints"], speed=150)
     far = grab("far")
-    areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
-    out(f"{len(areas)} flat areas on the pile")
+    if look_at is not None:     # operator aims the close look (29 Nov: take the higher stones off first)
+        areas = [dict(x=float(look_at[0]), y=float(look_at[1]))]
+        out(f"close look aimed by the operator at ({areas[0]['x']:.0f}, {areas[0]['y']:.0f})")
+    else:
+        areas = det.propose(far, s["layer_top_z"])               # closest to the robot first
+        out(f"{len(areas)} flat areas on the pile")
     for area in areas[:tries]:
         look = stack.close_look_pose(dict(x=area["x"], y=area["y"], angle=0.0, long_y=True), ref, s, far.cam_in_tool)
         if box is not None and not all(box[k][0] <= getattr(look, k) <= box[k][1] for k in "xyz"):
             out(f"  close look ({look.x:.0f}, {look.y:.0f}, {look.z:.0f}) outside the workspace box: skipped")
             continue
         out(f"close look above ({area['x']:.0f}, {area['y']:.0f}): tool to ({look.x:.0f}, {look.y:.0f}, {look.z:.0f})")
-        robot.move(look, speed=40, linear=True)
+        robot.move(look, speed=120, linear=True)
         st = choose(det, grab(f"close_{area['x']:.0f}_{area['y']:.0f}"), s, out, skip)
         if st is not None:
             pk = stack.pick_pose(st, ref, s)

@@ -18,7 +18,7 @@ Per stone (rules from calibration/grasp.json, learned on the robot 28 Nov):
     6 mm at 5 mm/s) to the pressed height -> suction ON -> wait 2.5 s -> lift 40 mm at 20 mm/s -> HELD-CHECK
     -> not held: set down again gently, suction off, lift, STOP (never carry on with an empty gripper)
     -> held: straight up to the carry height at 20 mm/s -> carry (joint 1 turn) to above the place spot -> set_down()
-       (30 mm/s to 30 mm above the seat, last 30 mm at 5 mm/s, suction off only when seated) -> lift.
+       (60 mm/s to 30 mm above the seat, last 30 mm at 5 mm/s, suction off only when seated) -> lift.
 Suction is never switched off in the air. If anything fails while a stone is held, the script stops and leaves
 suction ON.
 
@@ -62,7 +62,7 @@ def set_down(robot, x, y, touch_z, q, conf, *, slow_descent_mm=SET_DOWN_SLOW_MM,
     approach = seat + slow_descent_mm
     if slide is not None:
         dx, dy, dz = slide
-        robot.move(Pose(x + dx, y + dy, max(approach, seat + dz + SET_DOWN_SLOW_MM), q, conf), speed=30, linear=True)
+        robot.move(Pose(x + dx, y + dy, max(approach, seat + dz + SET_DOWN_SLOW_MM), q, conf), speed=60, linear=True)
         robot.move(Pose(x + dx, y + dy, seat + dz, q, conf), speed=5, linear=True)       # down beside the slot
         robot.move(Pose(x, y, seat, q, conf), speed=5, linear=True)                      # diagonally into the corner
         actual = robot.pose()
@@ -81,7 +81,7 @@ def set_down(robot, x, y, touch_z, q, conf, *, slow_descent_mm=SET_DOWN_SLOW_MM,
             raise RobotError(f"set-down did not reach its {stage} position")
 
     if robot.pose().z > approach + SET_DOWN_POSITION_TOL_MM:
-        robot.move(Pose(x, y, approach, q, conf), speed=30, linear=True)
+        robot.move(Pose(x, y, approach, q, conf), speed=60, linear=True)   # free air above the seat (30 until 29 Nov)
     if before_descent is not None:
         require_position(approach, "approach")
         before_descent()
@@ -107,17 +107,17 @@ LAST_REAL_BOX = {"x": (-1100.0, 850.0), "y": (-900.0, 400.0), "z": (-300.0, 900.
 class Recipe:
     """Heights (mm) and speeds (mm/s). The pick and set-down numbers are the ones that worked on 28 Nov."""
     hover: float = 50.0            # above the pressed height: down to here at approach_speed with an empty gripper
-    approach_speed: float = 60.0   # free air, empty: 30 until 28 Nov
+    approach_speed: float = 120.0  # free air, empty: 30 until 28 Nov, 60 until 29 Nov 07:20
     press_speed: float = 15.0
     press_last_mm: float = 6.0
     press_last_speed: float = 5.0
     settle_s: float = 2.5          # suction on -> wait -> lift
-    lift_speed: float = 20.0       # every straight move up with a stone
+    lift_speed: float = 40.0       # every straight move up with a stone (20 until 29 Nov 07:20)
     check_lift: float = 40.0       # lift this far, then the held-check
     check_wait_s: float = 1.0
-    carry_speed: float = 100.0     # carry WITH a stone (joint-1 turn; 60 was the fastest tried on the robot, 28 Nov)
-    carry_speed_empty: float = 200.0   # the way back with an empty gripper
-    empty_up_speed: float = 100.0  # straight up with an empty gripper (50 until 28 Nov)
+    carry_speed: float = 150.0     # carry WITH a stone (joint-1 turn; 100 until 29 Nov 07:20)
+    carry_speed_empty: float = 250.0   # the way back with an empty gripper (200 until 29 Nov 07:20)
+    empty_up_speed: float = 150.0  # straight up with an empty gripper (50 until 28 Nov, 100 until 29 Nov)
     retreat: float = 60.0          # lift after release, at lift_speed
     slide: tuple | None = None     # (dx, dy, dz) base mm: diagonal slide-in to the seat (see set_down); None = straight down
 
@@ -235,7 +235,7 @@ def print_plan(plan: list, recipe: Recipe, out=print) -> None:
             f"{pl.y:8.1f} {pl.z:8.1f} | {t['carry_z']:7.1f}")
     out(f"pick: down {recipe.press_speed:g} mm/s, last {recipe.press_last_mm:g} mm at {recipe.press_last_speed:g} mm/s, "
         f"suction on, wait {recipe.settle_s:g} s, lift {recipe.lift_speed:g} mm/s, held-check {recipe.check_lift:g} mm up")
-    out(f"place: set_down = {SET_DOWN_FROM} (30 mm/s to 30 mm above the seat, then 5 mm/s, suction off when seated), "
+    out(f"place: set_down = {SET_DOWN_FROM} (60 mm/s to 30 mm above the seat, then 5 mm/s, suction off when seated), "
         f"lift {recipe.retreat:g} mm; carry: joint 1 turn at the carry height, {recipe.carry_speed:g} mm/s with a stone, "
         f"{recipe.carry_speed_empty:g} empty")
 
@@ -517,6 +517,8 @@ def main(argv=None) -> int:
                     help="camera pick: outline = 28 Nov stack reader; depth-first = run3's picker (pick3.py, needs the "
                          "model environment), closest stone to the robot first")
     ap.add_argument("--scan-pose", default="pile_view", help="depth-first: taught pose for the pile overview")
+    ap.add_argument("--look-at", nargs=2, type=float, metavar=("X", "Y"),
+                    help="depth-first: aim the close look at this base x y (mm) instead of the overview's choice")
     ap.add_argument("--positions", type=Path, default=POSITIONS, help="positions file (default positions.json)")
     ap.add_argument("--real", action="store_true", help="the robot in .env; prints the plan and asks before it starts")
     ap.add_argument("--sim", action="store_true", help="the simulated GoFa (paving/robot/sim.py)")
@@ -593,7 +595,8 @@ def main(argv=None) -> int:
                     def pick_provider(rb, t):
                         save = RUNS / "pick3" / f"{time.strftime('%Y%m%d-%H%M%S')}_stone{t['stone']}"
                         save.mkdir(parents=True, exist_ok=True)
-                        return pick3.camera_pick(rb, store, save, det=det, scan_pose=a.scan_pose, box=box)[0]
+                        return pick3.camera_pick(rb, store, save, det=det, scan_pose=a.scan_pose, box=box,
+                                                 look_at=a.look_at)[0]
                 else:
                     print("--pick-from-camera needs --real (camera at the robot) or --scans FAR CLOSE")
                     return 1
