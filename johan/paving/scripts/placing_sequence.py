@@ -57,7 +57,9 @@ while True:
 left = [o for o in reach if o not in occ]
 for o in left: print("closed:", o, sides(S[o], occ))
 for i, s in enumerate(seq, 1):
-    print(f"{i:2d}. plan_{s['o']:<4d} {'corner diagonal' if s['corner'] else 'edge straight  '} plan side {','.join(s['free']):8s} run5 --open-sides {s['o']}:{s['sides'][0]},{s['sides'][1]}  base {s['base']}  {'taught' if s['taught'] else 'predicted'}")
+    u = S[s['o']]; shape = 'long along x' if u['w'] > u['h'] else 'long along y'
+    how = f"diagonal (run5 --open-sides {s['o']}:{s['sides'][0]},{s['sides'][1]})" if s['corner'] else "straight down (no slide)"
+    print(f"{i:2d}. plan_{s['o']:<4d} {shape:13s} {how:42s} base {s['base']}  {'taught' if s['taught'] else 'predicted'}")
 print("not placeable (closed or squeezed):", left)
 fig, ax = plt.subplots(figsize=(11, 8))
 xs = [S[o]["x"] for o in reach + list(ROBOT)]; ys = [S[o]["y"] for o in reach + list(ROBOT)]
@@ -70,11 +72,14 @@ for i, s in enumerate(seq, 1):
     u = S[s["o"]]
     ax.add_patch(plt.Rectangle((u["x"] - u["w"]/2, u["y"] - u["h"]/2), u["w"], u["h"], fc="#f4c542" if s["corner"] else "#f6e3a1", ec="#333", lw=1))
     ax.text(u["x"], u["y"] - 12, f"#{i}", ha="center", va="center", fontsize=11, weight="bold")
+    if not s["corner"]:
+        ax.text(u["x"], u["y"] + 14, "straight down", ha="center", va="center", fontsize=6, color="#c0392b")
+        continue
     for k in s["free"]:
         dx, dy = {"-x": (-1, 0), "+x": (1, 0), "-y": (0, -1), "+y": (0, 1)}[k]
         ax.annotate("", xy=(u["x"] + dx * u["w"] / 4, u["y"] + dy * u["h"] / 4), xytext=(u["x"] + dx * (u["w"]/2 + 45), u["y"] + dy * (u["h"]/2 + 45)),
                     arrowprops=dict(arrowstyle="->", color="#c0392b", lw=1.2))
 ax.set_aspect("equal"); ax.autoscale_view(); ax.set_xlabel("plan x (mm)"); ax.set_ylabel("plan y (mm)")
-ax.set_title(("All reachable slots laid fresh with run5 slide-in" if FRESH else "Placing sequence") + " (#1..): grey = laid before, gold = corner (diagonal), pale = edge (one free side); red arrows = come in from")
+ax.set_title(("All reachable slots laid fresh with run5 slide-in" if FRESH else "Placing sequence") + " (#1..): grey = laid before, gold = corner: diagonal run5 slide (red arrows = come in from), pale = one free side: straight down")
 ax.title.set_fontsize(9)
 plt.tight_layout(); plt.savefig("/tmp/sequence.png", dpi=130)
