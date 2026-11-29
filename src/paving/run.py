@@ -464,6 +464,9 @@ def main(argv=None) -> int:
                     help="diagonal set-down: lower the stone at seat + (DX, DY) base mm down to DZ above the seat in free "
                          "space, then slide it diagonally into the slot; learn the numbers from a hand demonstration with "
                          "scripts/paving.py learn-slide")
+    ap.add_argument("--learn-place", action="store_true",
+                    help="with --place-list and --real: wrist photo + depth above every taught slot before the set-down "
+                         "and after the release, saved with the slot (learn_place.py fit teaches the camera from them)")
     ap.add_argument("--place-list", help="comma-separated positions.json names, one seat per stone in this order "
                                          "(the paving plan's taught slots, e.g. plan_137,plan_143,...); PLACE is then "
                                          "only a label")
@@ -609,9 +612,18 @@ def main(argv=None) -> int:
         print(f"tool now at ({here.x:.0f}, {here.y:.0f}, {here.z:.0f}); first move: straight up to z "
               f"{plan[0]['carry_z']:.0f}, then the carry (joint 1 turn) to above the pick spot" if plan else "nothing to do")
         log_path = LOG_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
+        hooks = {}
+        if a.learn_place:
+            if not a.place_list:
+                print("--learn-place needs --place-list (the taught slots are the truth)"); return 1
+            from . import learn_place
+            hk, prepare, place_held = learn_place.capture_hooks([n.strip() for n in a.place_list.split(",")], store)
+            hk["robot"] = robot
+            hooks = dict(prepare_placement=prepare, place_held=place_held)
+            print(f"learn-place: photos go to {hk['session']}")
         log = run(robot, plan, recipe, held_check, confirm, log_path,
                   meta={"robot": kind, "args": {k: str(v) for k, v in vars(a).items()}},
-                  pick_provider=pick_provider, box=box)
+                  pick_provider=pick_provider, box=box, **hooks)
         print(f"{log['placed']} of {len(plan)} stones placed, result: {log['result']}; log {log_path}")
         return 0 if log["result"] == "done" else 2
     finally:
