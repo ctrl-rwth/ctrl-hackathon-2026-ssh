@@ -248,6 +248,7 @@ class DepthFirstDetector:
                 continue
             good.append(s)
         rows = []
+        emitted = set()
         cam_in_tool = getattr(close, "cam_in_tool", None)
         for c in candidates:
             if not good:
@@ -263,30 +264,35 @@ class DepthFirstDetector:
                 # check_grip, which refuses it when the camera housing has no room
                 return abs(s["length"] - L) / 25 + abs(s["width"] - W) / 15 + s["lean"] / 10 + d / 400 \
                     + float(np.hypot(*base(s)[:2])) / 50
-            s = min(good, key=score)
-            cb = base(s)
-            lb = close.Rbc @ s["long_dir"]
-            yaw = math.degrees(math.atan2(-lb[0], lb[1]))
-            yaw = (yaw + 90) % 180 - 90
-            rooms = {}
-            if cam_in_tool is not None:
-                for y in (yaw, yaw + 180 if yaw < 0 else yaw - 180):
-                    spot = stack.camera_xy(stack.tool_xy(cb[:2], y, CUP_OFFSET), y, cam_in_tool)
-                    under = stack._box_mask(close.B[:, :2], spot, (80, 80), y)
-                    rooms[y] = None if under.sum() < 15 else float(np.percentile(close.B[under, 2], 95))
-                known = {y: z for y, z in rooms.items() if z is not None}
-                if known:
-                    yaw = min(known, key=known.get)                   # lower surface under the camera
-            nb = close.Rbc @ s["n"]
-            corners = []
-            for k in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                v = stack.rz(yaw, (k[0] * W / 2, k[1] * L / 2))
-                corners.append([float(cb[0] + v[0]), float(cb[1] + v[1])])
-            rows.append({"id": c["id"], "pose": dict(
-                centre_xy_mm=[float(cb[0]), float(cb[1])], top_z_mm=float(cb[2]), yaw_from_base_y_deg=float(yaw),
-                size_mm=[float(s["length"]), float(s["width"])], outline_iou=float(s["fill"]),
-                depth_points=s["depth_points"], depth_spread_mm=s["spread"], outline_source="depth-first SAM mask",
-                normal_base=[float(v) for v in nb], tilt_deg=float(s["tilt_up"]), lean_deg=float(s["lean"]),
-                camera_side_surface_z={f"{k:.0f}": v for k, v in rooms.items()}, poly_mm=corners)})
+            # every stone, closest to the robot first: the planner qualifies them in this order and takes the
+            # first that passes (29 Nov: the closest was refused and run3 then had no pick)
+            for s in sorted(good, key=score):
+                if id(s) in emitted:
+                    continue
+                emitted.add(id(s))
+                cb = base(s)
+                lb = close.Rbc @ s["long_dir"]
+                yaw = math.degrees(math.atan2(-lb[0], lb[1]))
+                yaw = (yaw + 90) % 180 - 90
+                rooms = {}
+                if cam_in_tool is not None:
+                    for y in (yaw, yaw + 180 if yaw < 0 else yaw - 180):
+                        spot = stack.camera_xy(stack.tool_xy(cb[:2], y, CUP_OFFSET), y, cam_in_tool)
+                        under = stack._box_mask(close.B[:, :2], spot, (80, 80), y)
+                        rooms[y] = None if under.sum() < 15 else float(np.percentile(close.B[under, 2], 95))
+                    known = {y: z for y, z in rooms.items() if z is not None}
+                    if known:
+                        yaw = min(known, key=known.get)                   # lower surface under the camera
+                nb = close.Rbc @ s["n"]
+                corners = []
+                for k in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    v = stack.rz(yaw, (k[0] * W / 2, k[1] * L / 2))
+                    corners.append([float(cb[0] + v[0]), float(cb[1] + v[1])])
+                rows.append({"id": c["id"], "pose": dict(
+                    centre_xy_mm=[float(cb[0]), float(cb[1])], top_z_mm=float(cb[2]), yaw_from_base_y_deg=float(yaw),
+                    size_mm=[float(s["length"]), float(s["width"])], outline_iou=float(s["fill"]),
+                    depth_points=s["depth_points"], depth_spread_mm=s["spread"], outline_source="depth-first SAM mask",
+                    normal_base=[float(v) for v in nb], tilt_deg=float(s["tilt_up"]), lean_deg=float(s["lean"]),
+                    camera_side_surface_z={f"{k:.0f}": v for k, v in rooms.items()}, poly_mm=corners)})
         return rows
 
