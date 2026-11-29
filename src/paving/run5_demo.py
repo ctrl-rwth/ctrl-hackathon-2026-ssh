@@ -99,12 +99,52 @@ def place_paver(robot, seat, slide, box, confirm, capture=None, record=lambda *_
             raise run.Stopped(prompt)
         run3.require_recovery_pose(robot.pose(), pose, 'pose during operator review', position_mm=.75, rotation_deg=.5)
 
+    def review_stop(error, start, goal, label, attempt, *, guarded):
+        details = {'attempt': attempt + 1, 'step': label, 'start': asdict(start),
+                   'target': asdict(goal), 'error': str(error)}
+        stopped_at = ''
+        try:
+            here = robot.pose()
+        except (KeyError, OSError, ValueError, RuntimeError) as exc:
+            reason = f'stopped pose unavailable ({exc})'
+        else:
+            details['pose'] = asdict(here)
+            stopped_at = f' Stopped at ({here.x:.2f}, {here.y:.2f}, {here.z:.2f}) mm.'
+            if guarded:
+                a = np.array([start.x, start.y, start.z])
+                axis = np.array([goal.x, goal.y, goal.z]) - a
+                xyz = np.array([here.x, here.y, here.z])
+                length = np.linalg.norm(axis)
+                progress = (xyz - a) @ axis / length if length else 0.
+                if .75 < progress < length - .75:
+                    expected = a + progress * axis / length
+                    try:
+                        run3.require_recovery_pose(here, Pose(*expected, start.q, start.conf),
+                                                   'blocked motion path', position_mm=.75, rotation_deg=.5)
+                    except RobotError:
+                        deviation = np.linalg.norm(xyz - expected)
+                        reason = (f'{deviation:.2f} mm off path (limit 0.75 mm)' if deviation > .75
+                                  else 'tool orientation outside 0.5° path tolerance')
+                    else:
+                        record('blocked', **details)
+                        print(f'Placement blocked during {label}. Suction remains on. {error}')
+                        return here
+                else:
+                    reason = f'stopped pose outside the recovery segment ({progress:.2f} of {length:.2f} mm along path)'
+            else:
+                reason = 'initial lowering is outside the guarded recovery moves'
+        record('recovery withheld', reason=reason, **details)
+        raise RobotError(f'{label}: {error}. Recovery withheld: {reason}.{stopped_at}') from error
+
     for attempt in range(run3.MAX_DESCENT_RETRIES + 1):
         move(high, 20., 'stage sideways while high')
         if capture:
             record('wrist', **capture('before' if attempt == 0 else f'retry_{attempt}'))
         check('Clear space on the open side? Lower to the slide height?', high)
-        move(approach, 30., 'lower above open entry')
+        try:
+            move(approach, 30., 'lower above open entry')
+        except RobotError as exc:
+            review_stop(exc, high, approach, 'lower above open entry', attempt, guarded=False)
         legs = ((approach, stage, None, 'lower to 40 mm above bedding'),
                 (stage, above, 'Confirm clear horizontal path. Slide?', 'slide horizontally above the taught seat'),
                 (above, seat, 'Confirm clear joints. Lower vertically the final 40 mm?', 'lower vertically to the taught seat'))
@@ -114,15 +154,7 @@ def place_paver(robot, seat, slide, box, confirm, capture=None, record=lambda *_
             try:
                 move(goal, LOW_SPEED, label)
             except RobotError as exc:
-                here = robot.pose()
-                a = np.array([start.x, start.y, start.z])
-                axis = np.array([goal.x, goal.y, goal.z]) - a
-                fraction = (np.array([here.x, here.y, here.z]) - a) @ axis / (axis @ axis)
-                if not .75 / np.linalg.norm(axis) < fraction < 1. - .75 / np.linalg.norm(axis):
-                    raise
-                run3.require_recovery_pose(here, Pose(*(a + fraction * axis), start.q, start.conf),
-                                           'blocked motion path', position_mm=.75, rotation_deg=.5)
-                record('blocked', attempt=attempt + 1, step=label, pose=asdict(here), error=str(exc))
+                here = review_stop(exc, start, goal, label, attempt, guarded=True)
                 if attempt == run3.MAX_DESCENT_RETRIES:
                     raise RobotError('Run 5 placement retry limit reached') from exc
                 check('Confirm contact, paver still held and vertical withdrawal clear. Restore Auto and RAPID if stopped. Lift?', here)

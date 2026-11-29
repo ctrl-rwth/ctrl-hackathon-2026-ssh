@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from src.paving import pick3, plan, plan2, run5, stack
-from src.paving.robot import Pose, fake
+from src.paving.robot import Pose, RobotError, fake
 
 
 def test_demo_front_preserves_the_entry_for_144():
@@ -158,7 +158,8 @@ def test_live_handeye_accepts_a_solver_file_with_a_local_capture(tmp_path, monke
     assert stack.live_handeye_path() == solved
 
 
-@pytest.mark.parametrize('scenario', ['normal', 'blocked', 'preview', 'no pick', 'explicit calibration'])
+@pytest.mark.parametrize('scenario', ['normal', 'blocked', 'off path', 'approach fault',
+                                      'preview', 'no pick', 'explicit calibration'])
 def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypatch, scenario):
     from src.paving.__main__ import main
     from src.paving.run5_demo import waypoints
@@ -204,7 +205,7 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
         _, ground = planner.placement_slot()
         target = planner.target
         assert target['pick'] == pick
-        _, _, stage, above, _ = waypoints(target['place'], target['slide'], target['carry_z'])
+        high, approach, stage, above, _ = waypoints(target['place'], target['slide'], target['carry_z'])
         real_move = robot.move
         interrupted_slide = False
 
@@ -213,6 +214,12 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
             if scenario == 'blocked' and goal == above and not interrupted_slide:
                 interrupted_slide = True
                 goal = above.moved(dx=(stage.x - above.x) / 2, dy=(stage.y - above.y) / 2)
+            if scenario == 'off path' and goal == stage:
+                real_move(stage.moved(dx=3., dz=15.), **kwargs)
+                raise RobotError('program stopped during command 12')
+            if scenario == 'approach fault' and goal == approach:
+                real_move(approach.moved(dz=(high.z - approach.z) / 2), **kwargs)
+                raise RobotError('program stopped during command 12')
             real_move(goal, **kwargs)
 
         monkeypatch.setattr(robot, 'move', move)
@@ -241,7 +248,8 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
         args.append('--preview')
     if scenario == 'explicit calibration':
         args.extend(['--handeye', str(handeye)])
-    assert main(args) == (2 if scenario == 'no pick' else 0)
+    motion_failed = scenario in ('off path', 'approach fault')
+    assert main(args) == (2 if scenario == 'no pick' or motion_failed else 0)
     report_path = next((tmp_path / 'run5').glob('live-*/report.json'))
     report = json.loads(report_path.read_text())
     assert picks == ['far'] and report['pickup_pipeline'] == 'pick3'
@@ -254,8 +262,20 @@ def test_run5_uses_field_pick_and_retries_with_the_same_paver(tmp_path, monkeypa
         return
     motion = json.loads(report_path.with_name('motion.json').read_text())
     assert report['target']['stone'] == 147 and motion['plan'][0]['pick']['z'] == pick.z
-    assert vacuum == [('vacuum', False), ('vacuum', True), ('vacuum', False)]
     events = report['placement_attempts'][0]['events']
+    if motion_failed:
+        failure = events[-1]
+        assert failure['event'] == 'recovery withheld'
+        assert failure['error'] == 'program stopped during command 12'
+        assert failure['pose'] != failure['target']
+        expected_reason = '3.00 mm off path' if scenario == 'off path' else 'initial lowering'
+        assert expected_reason in failure['reason'] and expected_reason in motion['error']
+        assert 'program stopped during command 12' in motion['error']
+        assert not any(event.get('step') == 'vertical withdrawal with held paver' for event in events)
+        assert report['suction_left_on'] and 'inspection' not in report
+        assert vacuum == [('vacuum', False), ('vacuum', True)]
+        return
+    assert vacuum == [('vacuum', False), ('vacuum', True), ('vacuum', False)]
     assert sum(event['event'] == 'blocked' for event in events) == (scenario == 'blocked')
     assert sum(event.get('step') == 'vertical withdrawal with held paver' for event in events) == (scenario == 'blocked')
 
